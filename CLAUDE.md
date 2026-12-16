@@ -11,6 +11,7 @@ never copy its code, styles, icons, text or schema). Look follows the Figma file
 - `crates/cerebri-models`: Codex, Claude Code, APIs and local models behind one trait.
 - `crates/cerebri-server`: the `cerebri` program, `/api/v1` (public) and `/app` (own interface).
 - `plugin/skills`: what agents read; the program writes the plugin around it.
+- `app/`: the Mac app (Tauri): window, menu bar, and the service inside. `scripts/bundle.sh` makes it.
 - `web/`: the interface, built into the program from `web/dist`.
 - `spec/`: what it should do. Change it together with the code.
 

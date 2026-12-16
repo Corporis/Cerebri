@@ -221,7 +221,10 @@ function App() {
 
   return (
     <div className="grid h-full grid-cols-[auto_1fr] grid-rows-[36px_1fr_24px]">
-      <header className="col-span-2 flex items-center gap-2 border-b border-line bg-side px-2.5">
+      <header
+        data-tauri-drag-region
+        className="col-span-2 flex items-center gap-2 border-b border-line bg-side px-2.5 [[data-shell=mac]_&]:pl-20"
+      >
         <img src="/logo.png" alt="" className="size-5" />
         <span className="font-semibold">Cerebri</span>
         <IconButton label={sidebar ? "Hide the sidebar" : "Show the sidebar"} onClick={() => setSidebar(!sidebar)}>

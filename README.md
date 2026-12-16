@@ -14,6 +14,13 @@ choose describe images and find them again from a sentence.
 Needs macOS, Rust and Node.
 
 ```sh
+scripts/bundle.sh                 # makes build/Cerebri.app; drag it to Applications
+```
+
+Closing the window leaves Cerebri in the menu bar, so that captures still arrive.
+To run it in a browser instead:
+
+```sh
 (cd web && npm ci && npm run build)
 cargo build --release
 ./target/release/cerebri          # runs until Ctrl+C

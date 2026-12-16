@@ -1,0 +1,18 @@
+[package]
+name = "cerebri-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+cerebri-server.workspace = true
+tauri = { version = "2", features = ["image-png", "tray-icon"] }
+tauri-plugin-autostart = "2"
+tokio.workspace = true
+
+[lints]
+workspace = true

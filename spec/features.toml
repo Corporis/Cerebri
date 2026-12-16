@@ -372,8 +372,8 @@ id = "DESKTOP-MAC-001"
 title = "macOS app that contains and starts the local service"
 approach = "new"
 phase = "E"
-status = "todo"
-note = "Karakeep has no desktop app. Until phase E the interface opens in a browser."
+status = "done"
+note = "Built by scripts/bundle.sh for this Mac. Not notarised, so not yet for others. Karakeep has no desktop app."
 
 [[feature]]
 id = "EXT-001"

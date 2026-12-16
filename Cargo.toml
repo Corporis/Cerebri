@@ -3,7 +3,7 @@
 # Crates appear only when they have work to do.
 [workspace]
 resolver = "3"
-members = ["crates/cerebri-core", "crates/cerebri-models", "crates/cerebri-ocr", "crates/cerebri-server"]
+members = ["app", "crates/cerebri-core", "crates/cerebri-models", "crates/cerebri-ocr", "crates/cerebri-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ license = "MIT"
 cerebri-core = { path = "crates/cerebri-core" }
 cerebri-models = { path = "crates/cerebri-models" }
 cerebri-ocr = { path = "crates/cerebri-ocr" }
+cerebri-server = { path = "crates/cerebri-server" }
 getrandom = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "tiff"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "http2"] }

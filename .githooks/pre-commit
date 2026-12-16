@@ -1,0 +1,5 @@
+#!/bin/sh
+# Git runs hooks with a bare PATH; find cargo and node the way a login shell would.
+PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export PATH
+exec python3 scripts/check.py

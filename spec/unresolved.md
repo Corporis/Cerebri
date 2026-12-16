@@ -17,8 +17,9 @@
   still work.
 - **Real captures.** Text recognition has been tried on drawn samples only.
 - **Port.** 4690 is a placeholder.
-- **Interface session.** How the browser interface proves it is Cerebri's own
-  before the desktop app exists: a one-time link printed at start is the plan.
+- **Pages behind a proxy.** Fetching ignores the system proxy for safety, so a site
+  that is reachable only through one is saved without its text. A setting that
+  names a trusted proxy is the likely answer.
 - **Logo on dark.** The logo has transparent parts that show the background.
   It is used unchanged until the owner decides.
 - **Repository.** Public or private on GitHub is not decided.

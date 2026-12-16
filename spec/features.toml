@@ -16,21 +16,22 @@ id = "SAVE-IMAGE-001"
 title = "Save an image by upload, drop or paste; the original bytes never change"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "partial"
+note = "No HEIC yet."
 
 [[feature]]
 id = "SAVE-LINK-001"
 title = "Save a URL; the item exists at once and title, preview and text follow"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-TEXT-001"
 title = "Save plain text, a quote or a code snippet"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-PDF-001"
@@ -44,14 +45,14 @@ id = "SAVE-ONCE-001"
 title = "Sending the same capture twice gives one item (idempotency key)"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-DAILY-001"
 title = "Captures go into a real folder for the day they were taken, made on the first capture"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-DUP-001"
@@ -65,7 +66,8 @@ id = "SAVE-INBOX-001"
 title = "Inbox shows each step apart: saved, archived, text read, organised; failures can be retried"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "partial"
+note = "Archived and organised come with phases F and C."
 
 # --- Text recognition -------------------------------------------------------
 
@@ -74,22 +76,22 @@ id = "OCR-LOCAL-001"
 title = "Reads text in every image on this Mac with Apple Vision, Chinese and English together"
 approach = "replace"
 phase = "B"
-status = "todo"
-note = "Karakeep uses Tesseract, or a model. See spec/architecture.md, Text recognition."
+status = "partial"
+note = "Karakeep uses Tesseract, or a model. See spec/architecture.md, Text recognition. Works on drawn samples; not yet measured on real captures."
 
 [[feature]]
 id = "OCR-BOXES-001"
 title = "Keeps the position of each line; text can be selected and copied on the image"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "OCR-ENGINE-001"
 title = "The engine sits behind an interface and can be replaced; results record engine and version"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "OCR-RERUN-001"
@@ -105,7 +107,7 @@ id = "FIND-TEXT-001"
 title = "Full-text search over titles, body, text in images, notes, tags, URL and file name; offline"
 approach = "replace"
 phase = "B"
-status = "todo"
+status = "done"
 note = "SQLite FTS5 in the same process instead of a separate search server."
 
 [[feature]]
@@ -113,21 +115,22 @@ id = "FIND-CJK-001"
 title = "Two-character Chinese words match"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "FIND-WHY-001"
 title = "Each result says where it matched"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "FIND-FILTER-001"
 title = "Filter by kind, date, source, folder and tag"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "partial"
+note = "No source or folder filter in the interface yet."
 
 [[feature]]
 id = "FIND-SENTENCE-001"
@@ -157,21 +160,22 @@ id = "INDEX-STAGES-001"
 title = "Each stage is a stored job that can be retried, cancelled and run again"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "partial"
+note = "Cancelling, and running a finished stage again, have no button yet."
 
 [[feature]]
 id = "INDEX-HASH-001"
 title = "SHA-256 and perceptual hash; exact and near-identical images are found"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "INDEX-COLOR-001"
 title = "Dominant colours are stored and can be searched"
 approach = "new"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "INDEX-INTENT-001"
@@ -331,7 +335,8 @@ id = "API-V1-001"
 title = "Versioned public HTTP API with scoped, revocable tokens"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "partial"
+note = "Originals, suggestions and tasks answer 404 until phase C."
 
 [[feature]]
 id = "CLI-001"
@@ -449,15 +454,15 @@ id = "ORG-TAG-001"
 title = "Tags: add, remove, rename, merge"
 approach = "rewrite"
 phase = "B"
-status = "todo"
-note = "Merging waits for phase F."
+status = "partial"
+note = "Renaming has no button yet. Merging waits for phase F."
 
 [[feature]]
 id = "ORG-NOTE-001"
 title = "A note on any item"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-COLLECTION-001"
@@ -492,7 +497,7 @@ id = "ORG-TRASH-001"
 title = "Deleting moves to the Trash; undo restores"
 approach = "replace"
 phase = "B"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-RULES-001"
@@ -529,7 +534,7 @@ id = "DATA-REBUILD-001"
 title = "Rebuild the search index from the database"
 approach = "rewrite"
 phase = "B"
-status = "todo"
+status = "done"
 
 # --- Looked at, not planned -------------------------------------------------
 

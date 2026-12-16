@@ -27,12 +27,15 @@ off. Oculi marks the difference with `source.intent`: `automatic` or `explicit`.
 | 6 | Structured understanding | vision provider | C |
 | 7 | Text embeddings | embedding model on this Mac | C |
 | 8 | Image embeddings | to be judged | – |
-| 9 | Update the indexes | – | B, C |
-| 10 | Related items | 2, 7 | C |
+| 9 | Related items | 2, 7 | C |
+
+A link has one stage instead of 2 to 5: `page`, which fetches it and keeps title,
+description, main text and preview image.
 
 Stages 2 to 5 run at once. Stage 6 waits for 5, because recognised text helps the
-model. Stage 9 runs after each stage that adds something, so an item is findable
-by its text before any model has seen it.
+model. Each stage updates the index in the transaction that stores its result, so
+the two cannot disagree and an item is findable by its text before any model has
+seen it.
 
 Each stage is a job of its own: `waiting` `running` `done` `failed` `skipped`
 `cancelled`, with attempts, last error and times. A stage can be run again for

@@ -16,7 +16,7 @@ Oculi   browser extension   phone   command line   MCP clients
 ```
 
 Axum, SQLx with SQLite, Tokio. Interface: React, TypeScript, Vite, Tailwind,
-shadcn/ui, TanStack. No Redis and no separate search server.
+TanStack Query, built into the program. No Redis and no separate search server.
 
 ## Rules that hold everywhere
 
@@ -44,7 +44,8 @@ shadcn/ui, TanStack. No Redis and no separate search server.
 | Access | one agent search or view: who, what, result, time |
 | Request | idempotency key, hash of the request, resulting item |
 
-Changes to the schema go through migrations.
+Changes to the schema go through migrations. Tables for AiResult, Suggestion,
+Collection, Annotation and Access come with the phase that uses them.
 
 ## Files
 
@@ -52,6 +53,7 @@ Changes to the schema go through migrations.
 ~/Pictures/Cerebri/
   Daily captures/2026-12-16/21-30-05 Capture.png
   Library/2026/12/<name>
+  Trash/<item>/<name>
 ~/Library/Application Support/Cerebri/
   cerebri.db   derived/ (thumbnails, snapshots)
 ```
@@ -61,8 +63,9 @@ Changes to the schema go through migrations.
 - A day's folder is made by its first capture. Days without captures have none.
 - A file is written under a temporary name, flushed, then renamed. A name that
   is taken gets ` 2`, ` 3` and so on; nothing is overwritten.
-- The same image saved on two days appears in both folders. On APFS the second
-  is a clone and takes no extra space; elsewhere it is a copy.
+- The same image saved on two days appears in both folders, as two files.
+- Deleting moves the file to `Trash/`. Nothing empties it yet.
+- HEIC, PDF and other files are not accepted yet.
 - People will rename, move and delete files in Finder. A missing file is looked
   for by hash inside the Cerebri folder, then shown as missing. It is never
   silently recreated, and its text stays searchable.
@@ -93,8 +96,8 @@ What this means for the design:
   every line, store the confidence, and use it at most for ranking.
 - **Spaces differ from the source** (`6.0 ms` came back as `6.0ms`). Search
   ignores spaces between letters, digits and Chinese.
-- These were drawn samples. Phase B repeats the test on at least 30 real
-  captures, with the expected text written by hand, before relying on it.
+- These were drawn samples. Still to do: at least 30 real captures, with the
+  expected text written by hand, before relying on it.
 
 Languages: `zh-Hans` and `en-US` at first, a setting later.
 
@@ -111,8 +114,18 @@ columns that matched and gives a snippet.
 
 Search by meaning, colour and likeness is in indexing.md.
 
-Phase B proves this on 10,000 items before the rest is built on it. If it falls
-short, Tantivy is the next choice.
+Measured on 2026-12-16 with 10,000 texts of 150 words, release build (the middle
+of 20 runs, first 60 results with snippets):
+
+| Search | Time |
+|---|---|
+| a word in 10 items | 0.8 ms |
+| a word in nearly every item | 19 ms |
+| three such words | 26 ms |
+| one Chinese character | 19 ms |
+| rebuilding the whole index | 2.1 s |
+
+So FTS5 stays. `crates/cerebri-core/tests/ten_thousand.rs` repeats this.
 
 ## Security
 
@@ -122,7 +135,15 @@ short, Tantivy is the next choice.
 - Tokens are random, shown once, stored as a hash, and carry scopes (below).
 - Fetching pages refuses private, loopback and link-local addresses, checked
   after DNS and again after each redirect. Limits on size, time and redirects.
-- Saved HTML is shown in a sandboxed frame without scripts, on its own origin.
+  Pages are fetched directly, not through a system proxy, because a proxy would
+  resolve the name itself and undo that check.
+- The interface is opened with a link that works once and is replaced after use.
+  The link is in a file only the user can read, which `cerebri open` reads. The
+  browser then holds an HttpOnly, SameSite=Strict cookie for 90 days. Browsers
+  share cookies between ports of 127.0.0.1, so another local server the user
+  opens could receive it; the desktop app ends this.
+- Only text is kept from pages. When saved HTML is shown (phase F), it is in a
+  sandboxed frame without scripts, on its own origin.
 - Image and PDF decoding has limits on pixels and size.
 - Secrets live in Keychain. They are not in the database, logs or exports.
 

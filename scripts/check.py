@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Checks that the specification parses and agrees with itself.
+"""Checks the specification, the code, and that the two agree.
 
-Needs Python 3.11+ and Node. Redocly is fetched by npx on first use.
+Needs Python 3.11+, Node and Rust. Redocly is fetched by npx on first use.
 """
 
 import copy
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "spec"
+CONTRACT = ROOT / "target" / "contract"
 REDOCLY = "@redocly/cli@2"
 
 FIXTURES = {
@@ -194,6 +196,37 @@ def fixtures(api):
     return len(on_disk)
 
 
+def run(name, *command, folder=ROOT):
+    done = subprocess.run(command, cwd=folder, capture_output=True, text=True)
+    if done.returncode:
+        problem(f"{name}:\n{(done.stdout + done.stderr)[-6000:]}")
+    return done.returncode == 0
+
+
+def code():
+    shutil.rmtree(CONTRACT, ignore_errors=True)
+    if not (ROOT / "web" / "node_modules").exists():
+        run("npm ci", "npm", "ci", folder=ROOT / "web")
+    return all([
+        run("web", "npm", "run", "build", folder=ROOT / "web"),
+        run("fmt", "cargo", "fmt", "--check"),
+        run("clippy", "cargo", "clippy", "--all-targets", "--", "-D", "warnings"),
+        run("test", "cargo", "test"),
+    ])
+
+
+def answers(api):
+    """What the running service really answered in its tests, against the schemas."""
+    files = sorted(CONTRACT.glob("*.json"))
+    if len(files) < 8:
+        problem(f"the tests left only {len(files)} answers in {CONTRACT}")
+    for file in files:
+        schema = api["components"]["schemas"][file.name.split(".")[0]]
+        for text in errors(json.loads(file.read_text()), schema, api):
+            problem(f"answer {file.name} {text}")
+    return len(files)
+
+
 def main():
     print(f"features  {features()}")
     print(f"links     {links()}")
@@ -201,6 +234,8 @@ def main():
     if api:
         print(f"routes    {scopes(api)}")
         print(f"fixtures  {fixtures(api)}")
+    if code() and api:
+        print(f"answers   {answers(api)}")
     for text in problems:
         print(f"PROBLEM   {text}", file=sys.stderr)
     print("failed" if problems else "ok")

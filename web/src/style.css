@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/* The Corporis language, as drawn in Cerebri-draft: flat, one accent, colour
+   left to the content. */
+@theme {
+  --color-*: initial;
+  --color-ground: light-dark(#f5f5f7, #1e1e1e);
+  --color-side: light-dark(#ececee, #252525);
+  --color-card: light-dark(#ffffff, #2a2a2b);
+  --color-field: light-dark(#e5e5e7, #343435);
+  --color-ink: light-dark(#1d1d1f, #f2f2f4);
+  --color-quiet: light-dark(#66666b, #a2a2a7);
+  --color-line: light-dark(#0000001a, #ffffff1a);
+  --color-hover: light-dark(#0000000d, #ffffff12);
+  --color-accent: light-dark(#0067d9, #4da2ff);
+  --color-accent-fill: #007aff;
+  --color-accent-soft: light-dark(#d0e3fa, #1f3a59);
+  --color-good: light-dark(#1f7a37, #56c271);
+  --color-bad: light-dark(#c0271d, #ff7b72);
+  --color-bad-soft: light-dark(#fbe6e5, #452625);
+  --color-white: #ffffff;
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --font-sans: -apple-system, "PingFang SC", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --text-*: initial;
+  --text-small: 11px;
+  --text-small--line-height: 15px;
+  --text-note: 12px;
+  --text-note--line-height: 17px;
+  --text-body: 13px;
+  --text-body--line-height: 18px;
+  --text-title: 15px;
+  --text-title--line-height: 20px;
+  --text-read: 16px;
+  --text-read--line-height: 28px;
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+  body {
+    @apply bg-ground text-ink font-sans text-body;
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent-fill);
+    outline-offset: 1px;
+  }
+  ::selection {
+    background: #007aff55;
+  }
+  dialog {
+    margin: auto;
+  }
+  dialog::backdrop {
+    background: #0006;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

@@ -141,6 +141,20 @@ async fn a_capture_is_stored_once_in_the_folder_of_its_day() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_published_sample_is_accepted() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let token = service.token(&[Scope::ItemsWrite]).await;
+    let sample = include_str!("../../../spec/fixtures/new-capture.json");
+    let mut item: Value = serde_json::from_str(sample).unwrap();
+    if !item["sha256"].is_null() {
+        item["sha256"] = Value::Null; // It belongs to another image.
+    }
+    let response = service.send(&token, &item, Some(MIXED)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn many_senders_at_once_make_one_item() {
     let folder = TempDir::new().unwrap();
     let service = start(folder.path()).await;

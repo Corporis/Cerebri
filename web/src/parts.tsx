@@ -63,14 +63,23 @@ export const PLACES: Record<Place, string> = {
   tags: "Tags",
   body: "Text",
   text_in_image: "Text in image",
+  caption: "Described by AI",
   url: "Address",
   file_name: "File name",
   color: "Color",
 };
 
+/** The plain words of a query, without filters and signs. */
+function wordsOf(query: string): string[] {
+  return query
+    .replace(/(^|[\s(])-?(kind|tag|from|to|color|type|app):("[^"]*"?|[^\s)]*)/gi, " ")
+    .split(/[\s()"|]+/)
+    .filter((w) => w && !["OR", "AND", "NOT"].includes(w) && !w.startsWith("-"));
+}
+
 /** Marks the words of a query in a text, without reading the text as HTML. */
 export function Marked({ text, query }: { text: string; query: string }) {
-  const words = query.split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const words = wordsOf(query).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   if (!words.length) return text;
   return text.split(new RegExp(`(${words.join("|")})`, "gi")).map((part, i) =>
     i % 2 ? (
@@ -80,6 +89,47 @@ export function Marked({ text, query }: { text: string; query: string }) {
     ) : (
       <Fragment key={i}>{part}</Fragment>
     ),
+  );
+}
+
+export function Switch(props: { label: string; on: boolean; disabled?: boolean; set: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={props.label}
+      aria-checked={props.on}
+      disabled={props.disabled}
+      onClick={() => props.set(!props.on)}
+      className={cx(
+        "h-4.5 w-8 shrink-0 rounded-full p-0.5 disabled:opacity-40",
+        props.on ? "bg-accent-fill" : "bg-field inset-ring inset-ring-line",
+      )}
+    >
+      <span className={cx("block size-3.5 rounded-full bg-white shadow-sm transition-transform", props.on && "translate-x-3.5")} />
+    </button>
+  );
+}
+
+export function Group({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="mb-5">
+      <h2 className="mb-1.5 px-1 text-note text-quiet">{title}</h2>
+      <div className="divide-y divide-line rounded-lg border border-line bg-card px-3.5">{children}</div>
+      {note && <p className="mt-1.5 px-1 text-note text-quiet">{note}</p>}
+    </section>
+  );
+}
+
+export function Setting({ name, detail, children }: { name: string; detail?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="flex min-h-11 items-center gap-3 py-2">
+      <div className="min-w-0 flex-1">
+        <p>{name}</p>
+        {detail && <p className="text-note text-quiet">{detail}</p>}
+      </div>
+      {children}
+    </div>
   );
 }
 

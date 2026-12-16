@@ -104,6 +104,19 @@ fn make_readable(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A file only this user can read.
+pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(bytes)
+}
+
 /// Moves a file inside the library without overwriting, and returns where it went.
 pub(crate) fn relocate(root: &Path, from: &Path, to: &Path) -> Result<PathBuf> {
     let folder = to.parent().unwrap_or(Path::new(""));

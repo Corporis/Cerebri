@@ -84,6 +84,11 @@ impl From<Error> for Failure {
                 "type_unsupported",
                 "Only PNG, JPEG, WebP, GIF and TIFF images can be saved for now.",
             ),
+            Error::Refused(code @ "images_off", why) => Self::new(StatusCode::FORBIDDEN, code, why),
+            Error::Refused(code, why) => Failure {
+                retry: code == "approval_pending",
+                ..Self::new(StatusCode::CONFLICT, code, why)
+            },
             Error::Conflict(why) => Self::new(StatusCode::CONFLICT, "conflict", why),
             Error::Io(e) if e.kind() == std::io::ErrorKind::StorageFull => Failure {
                 retry: true,

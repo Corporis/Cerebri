@@ -218,7 +218,7 @@ def code():
 def answers(api):
     """What the running service really answered in its tests, against the schemas."""
     files = sorted(CONTRACT.glob("*.json"))
-    if len(files) < 8:
+    if len(files) < 15:
         problem(f"the tests left only {len(files)} answers in {CONTRACT}")
     for file in files:
         schema = api["components"]["schemas"][file.name.split(".")[0]]

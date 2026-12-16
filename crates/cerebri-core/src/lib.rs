@@ -2,17 +2,21 @@
 //! user interface.
 
 mod access;
+mod agents;
 mod files;
 mod items;
 mod jobs;
 pub mod ocr;
 pub mod page;
 pub mod picture;
+pub mod query;
 mod search;
 pub mod text;
+mod understanding;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
@@ -21,12 +25,17 @@ use time::format_description::well_known::Rfc3339;
 use tokio::sync::Notify;
 
 pub use access::{Caller, Scope, TokenInfo};
-pub use files::{Upload, UploadWriter};
+pub use agents::{Access, Approval, Settings, Task, Usage};
+pub use files::{Upload, UploadWriter, write_private};
 pub use items::{
     Day, Edit, Intent, Item, Kind, NewItem, NewMetadata, NewSource, Overview, Saved, Shelf, Tag,
+    kind_of_name,
 };
 pub use jobs::{JobView, Stage, State};
 pub use search::{Filter, Hit, MatchedIn, Page};
+pub use understanding::{
+    Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Model, Question, Understanding,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -44,6 +53,9 @@ pub enum Error {
     Unsupported,
     #[error("{0}")]
     Conflict(String),
+    /// With a code that clients decide by.
+    #[error("{1}")]
+    Refused(&'static str, &'static str),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -63,6 +75,7 @@ pub struct Library {
     recognizer: Option<Box<dyn ocr::TextRecognizer>>,
     fetcher: page::Fetcher,
     work: Notify,
+    model: Mutex<Option<Arc<dyn Model>>>,
 }
 
 impl Library {
@@ -108,14 +121,25 @@ impl Library {
         let pool = SqlitePoolOptions::new().max_connections(6).connect_with(options).await?;
         sqlx::migrate!().run(&pool).await?;
         let root = root.canonicalize()?;
-        Ok(Library {
+        let library = Library {
             pool,
             root,
             data: data.canonicalize()?,
             recognizer,
             fetcher,
             work: Notify::new(),
-        })
+            model: Mutex::default(),
+        };
+        // A migration that changes the index leaves it empty.
+        let empty: bool = sqlx::query_scalar(
+            "SELECT NOT EXISTS (SELECT 1 FROM search) AND EXISTS (SELECT 1 FROM items)",
+        )
+        .fetch_one(&library.pool)
+        .await?;
+        if empty {
+            library.rebuild_index().await?;
+        }
+        Ok(library)
     }
 
     pub fn root(&self) -> &Path {

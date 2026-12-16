@@ -8,11 +8,9 @@
 - **Karakeep's source.** The brief asks to review its schema and workers. Cerebri
   is MIT and Karakeep AGPL-3.0, so only documentation and behaviour are used, as
   decided on 2026-12-16.
-- **Scheduled tasks, tried for real.** Not yet tested: whether a scheduled run in
-  either app can use a local MCP server without asking each time, and Codex's
-  shortest interval. This is the first thing to prove in phase C.
-- **Where the ChatGPT token is kept.** OpenAI's guide shows a file readable only
-  by the user. Cerebri plans to use Keychain; confirm that nothing requires a file.
+- **Scheduled runs in the desktop apps.** The skill runs unattended in Claude Code's
+  command line. Not yet tried from a scheduled task in the Claude or ChatGPT app, nor
+  overnight with `/loop`.
 - **Sign in with ChatGPT is a preview.** If it changes, API keys and local models
   still work.
 - **Real captures.** Text recognition has been tried on drawn samples only.

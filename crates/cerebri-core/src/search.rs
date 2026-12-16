@@ -3,7 +3,8 @@
 use serde::Serialize;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::picture::{Lab, parse_hex};
+use crate::picture::parse_hex;
+use crate::query::{self, Node};
 use crate::text::{self, Query};
 use crate::{Error, Item, Kind, Library, Result};
 
@@ -11,12 +12,16 @@ pub(crate) const ITEM_COLUMNS: &str = "
   SELECT i.*, o.path, o.sha256, o.bytes, o.media_type, o.width, o.height,
     p.title AS page_title, p.description AS page_description, p.site AS page_site,
     p.text AS page_text, t.text AS image_text,
+    ai.title AS ai_title, ai.caption AS ai_caption, ai.words AS ai_words,
+    (i.private OR EXISTS (SELECT 1 FROM private_folders f
+       WHERE substr(o.path, 1, length(f.path) + 1) = f.path || '/')) AS kept_out,
     (SELECT group_concat(name, char(31)) FROM (SELECT g.name FROM item_tags x
        JOIN tags g ON g.id = x.tag_id WHERE x.item_id = i.id ORDER BY g.name)) AS tag_list
   FROM items i
   LEFT JOIN originals o ON o.item_id = i.id
   LEFT JOIN pages p ON p.item_id = i.id
-  LEFT JOIN text_layers t ON t.item_id = i.id";
+  LEFT JOIN text_layers t ON t.item_id = i.id
+  LEFT JOIN ai_results ai ON ai.item_id = i.id";
 
 #[derive(Debug, Default, Clone)]
 pub struct Filter {
@@ -31,6 +36,9 @@ pub struct Filter {
     pub color: Option<String>,
     pub daily_only: bool,
     pub trashed: bool,
+    pub content_type: Option<String>,
+    /// For agents and other clients: without what is kept from them.
+    pub shared_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,6 +49,7 @@ pub enum MatchedIn {
     Tags,
     Body,
     TextInImage,
+    Caption,
     Url,
     FileName,
     Color,
@@ -60,7 +69,7 @@ pub struct Page {
 }
 
 /// What each column of the index holds. Also used to say where a match was.
-fn columns(item: &Item) -> [(MatchedIn, String); 7] {
+fn columns(item: &Item) -> [(MatchedIn, String); 8] {
     let join = |parts: &[&Option<String>]| {
         parts.iter().filter_map(|p| p.as_deref()).collect::<Vec<_>>().join("\n")
     };
@@ -72,6 +81,7 @@ fn columns(item: &Item) -> [(MatchedIn, String); 7] {
         (MatchedIn::TextInImage, join(&[&item.image_text])),
         (MatchedIn::Url, join(&[&item.url])),
         (MatchedIn::FileName, item.file_name().unwrap_or("").to_owned()),
+        (MatchedIn::Caption, join(&[&item.ai_title, &item.ai_caption, &item.ai_words])),
     ]
 }
 
@@ -85,8 +95,8 @@ pub(crate) async fn reindex(db: &mut SqliteConnection, row: i64) -> Result<()> {
         .await?;
     sqlx::query("DELETE FROM search WHERE rowid = ?").bind(row).execute(&mut *db).await?;
     let mut insert = sqlx::query(
-        "INSERT INTO search (rowid, title, note, tags, body, text_in_image, url, file_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO search (rowid, title, note, tags, body, text_in_image, url, file_name, ai)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(row);
     for (_, text) in columns(&item) {
@@ -99,38 +109,50 @@ pub(crate) async fn reindex(db: &mut SqliteConnection, row: i64) -> Result<()> {
 impl Library {
     pub async fn find(&self, filter: &Filter, offset: u32, limit: u32) -> Result<Page> {
         let words = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
-        let query = words.map(Query::parse);
-        let fts = query.as_ref().and_then(Query::to_fts);
-        if words.is_some() && fts.is_none() {
+        let node = words.and_then(query::parse);
+        if words.is_some() && node.is_none() {
             // Only punctuation. It matches nothing, not everything.
             return Ok(Page { hits: Vec::new(), next: None });
         }
         let color = match &filter.color {
-            Some(hex) => Some(Lab::from_rgb(
-                parse_hex(hex).ok_or(Error::Invalid("a color looks like #1e90ff".into()))?,
-            )),
+            Some(hex) => {
+                Some(parse_hex(hex).ok_or(Error::Invalid("a color looks like #1e90ff".into()))?)
+            }
             None => None,
         };
+        let wanted = node.as_ref().map(Node::wanted).unwrap_or_default();
+        let fts = wanted.to_fts_any();
 
-        let mut sql = QueryBuilder::<Sqlite>::new(ITEM_COLUMNS);
-        if fts.is_some() {
-            sql.push(" JOIN search ON search.rowid = i.id");
+        let mut sql = QueryBuilder::<Sqlite>::new("");
+        if let Some(fts) = &fts {
+            // Only to rank. The conditions below decide what is found. Worked out
+            // once: as a plain join SQLite asks the index again for every item.
+            sql.push(
+                "WITH ranked AS MATERIALIZED (SELECT rowid AS id,
+                   bm25(search, 8.0, 5.0, 5.0, 1.0, 2.0, 1.0, 2.0, 1.5) AS rank
+                 FROM search WHERE search MATCH ",
+            );
+            sql.push_bind(fts).push(")");
         }
-        if let Some(c) = color {
-            sql.push(" JOIN (SELECT item_id, min((l - ").push_bind(c.l);
-            sql.push(") * (l - ").push_bind(c.l);
-            sql.push(") + (a - ").push_bind(c.a).push(") * (a - ").push_bind(c.a);
-            sql.push(") + (b - ").push_bind(c.b).push(") * (b - ").push_bind(c.b);
-            sql.push(")) AS far FROM colors WHERE share >= 0.04 GROUP BY item_id) near");
-            sql.push(" ON near.item_id = i.id AND near.far < 0.0144");
+        sql.push(ITEM_COLUMNS);
+        if fts.is_some() {
+            sql.push(" LEFT JOIN ranked ON ranked.id = i.id");
         }
         sql.push(if filter.trashed {
             " WHERE i.trashed_at IS NOT NULL"
         } else {
             " WHERE i.trashed_at IS NULL"
         });
-        if let Some(fts) = &fts {
-            sql.push(" AND search MATCH ").push_bind(fts);
+        if filter.shared_only {
+            sql.push(" AND NOT kept_out");
+        }
+        if let Some(node) = &node {
+            sql.push(" AND ");
+            node.push_sql(&mut sql);
+        }
+        if let Some(color) = color {
+            sql.push(" AND ");
+            Node::Color(color).push_sql(&mut sql);
         }
         if let Some(kind) = filter.kind {
             sql.push(" AND i.kind = ").push_bind(kind);
@@ -140,23 +162,26 @@ impl Library {
             (" AND i.day >= ", &filter.from),
             (" AND i.day <= ", &filter.to),
             (" AND i.client = ", &filter.client),
+            (" AND ai.content_type = ", &filter.content_type),
         ] {
             if let Some(value) = value {
                 sql.push(column).push_bind(value);
             }
         }
         if let Some(tag) = &filter.tag {
-            sql.push(" AND i.id IN (SELECT x.item_id FROM item_tags x JOIN tags g ON g.id = x.tag_id WHERE g.name = ");
-            sql.push_bind(tag).push(")");
+            sql.push(" AND ");
+            query::push_tag(&mut sql, tag);
         }
         if filter.daily_only {
             sql.push(" AND o.path LIKE 'Daily captures/%'");
         }
         sql.push(" ORDER BY ");
         if fts.is_some() {
-            sql.push("bm25(search, 8.0, 5.0, 5.0, 1.0, 2.0, 1.0, 2.0), ");
-        } else if color.is_some() {
-            sql.push("near.far, ");
+            sql.push("ranked.rank IS NULL, ranked.rank, ");
+        } else if let Some(color) = color {
+            sql.push("(SELECT min(");
+            query::push_distance(&mut sql, color);
+            sql.push(") FROM colors WHERE share >= 0.04 AND item_id = i.id), ");
         }
         sql.push("i.captured_ms DESC, i.id DESC LIMIT ").push_bind(i64::from(limit) + 1);
         sql.push(" OFFSET ").push_bind(i64::from(offset));
@@ -164,7 +189,8 @@ impl Library {
         let mut items: Vec<Item> = sql.build_query_as().fetch_all(&self.pool).await?;
         let more = items.len() > limit as usize;
         items.truncate(limit as usize);
-        let hits = items.into_iter().map(|item| explain(item, query.as_ref(), color.is_some()));
+        let by_color = color.is_some() || node.as_ref().is_some_and(Node::has_color);
+        let hits = items.into_iter().map(|item| explain(item, &wanted, by_color));
         Ok(Page { hits: hits.collect(), next: more.then_some(offset + limit) })
     }
 
@@ -181,17 +207,15 @@ impl Library {
     }
 }
 
-fn explain(item: Item, query: Option<&Query>, by_color: bool) -> Hit {
+fn explain(item: Item, query: &Query, by_color: bool) -> Hit {
     let mut matched_in = Vec::new();
     let mut snippet = None;
-    if let Some(query) = query {
-        for (place, text) in columns(&item) {
-            if query.find(&text).is_some() {
-                matched_in.push(place);
-                // The title is shown anyway; a piece of the text says more.
-                if snippet.is_none() && place != MatchedIn::Title {
-                    snippet = query.snippet(&text);
-                }
+    for (place, text) in columns(&item) {
+        if query.find(&text).is_some() {
+            matched_in.push(place);
+            // The title is shown anyway; a piece of the text says more.
+            if snippet.is_none() && place != MatchedIn::Title {
+                snippet = query.snippet(&text);
             }
         }
     }

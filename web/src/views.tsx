@@ -15,7 +15,8 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Card, call, get, localDay, type Overview, type Stage, type State, thumbnailUrl, type Token } from "./api";
 import { Masonry, Tile } from "./grid";
-import { Button, clock, cx, dayName, Empty, IconButton, Marked, origin, PLACES, useNotice } from "./parts";
+import { AgentSection } from "./agents";
+import { Button, clock, cx, dayName, Empty, Group, IconButton, Marked, origin, PLACES, Setting, useNotice } from "./parts";
 
 export type Filters = { kind?: string; from?: string; tag?: string; client?: string; color?: string };
 
@@ -102,7 +103,7 @@ export function TrashView() {
   );
 }
 
-function Small({ card, large }: { card: Card; large?: boolean }) {
+export function Small({ card, large }: { card: Card; large?: boolean }) {
   const box = large ? "h-19 w-28" : "h-10 w-15";
   return card.has_thumbnail ? (
     <img src={thumbnailUrl(card.id)} alt="" className={cx(box, "shrink-0 rounded-sm border border-line object-cover object-left-top")} />
@@ -316,6 +317,7 @@ const STEPS: Record<Stage["stage"], string> = {
   thumbnail: "Preview",
   properties: "Colors",
   hash: "Fingerprint",
+  understanding: "Description",
 };
 
 const STATES: Record<State, { icon: typeof Check; tone: string; name: string }> = {
@@ -361,7 +363,13 @@ export function InboxView({ open }: { open: (id: string) => void }) {
   const retry = useRetry();
   const has = (card: Card, ...states: State[]) => !!card.stages?.some((s) => states.includes(s.state));
   const groups = Map.groupBy(inbox.data ?? [], (c) =>
-    has(c, "failed") ? "Needs attention" : has(c, "waiting", "running") ? "In progress" : "Just finished",
+    has(c, "failed")
+      ? "Needs attention"
+      : !has(c, "waiting", "running")
+        ? "Just finished"
+        : c.stages?.some((s) => s.stage !== "understanding" && (s.state === "waiting" || s.state === "running"))
+          ? "In progress"
+          : "Waiting for an agent",
   );
   if (inbox.isSuccess && !inbox.data.length)
     return <Empty title="Nothing in the Inbox">New items show here while their text is read.</Empty>;
@@ -396,7 +404,7 @@ export function InboxView({ open }: { open: (id: string) => void }) {
                       Saved
                     </span>
                     {card.stages
-                      ?.filter((s) => s.stage === "text" || s.stage === "page" || s.state !== "done")
+                      ?.filter((s) => s.stage === "text" || s.stage === "page" || s.stage === "understanding" || s.state !== "done")
                       .map((s) => <Step key={s.stage} stage={s} />)}
                   </span>
                   {problem ? (
@@ -416,28 +424,6 @@ export function InboxView({ open }: { open: (id: string) => void }) {
   );
 }
 
-function Group({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="mb-5">
-      <h2 className="mb-1.5 px-1 text-note text-quiet">{title}</h2>
-      <div className="divide-y divide-line rounded-lg border border-line bg-card px-3.5">{children}</div>
-      {note && <p className="mt-1.5 px-1 text-note text-quiet">{note}</p>}
-    </section>
-  );
-}
-
-function Setting({ name, detail, children }: { name: string; detail?: string; children?: ReactNode }) {
-  return (
-    <div className="flex min-h-11 items-center gap-3 py-2">
-      <div className="min-w-0 flex-1">
-        <p>{name}</p>
-        {detail && <p className="text-note text-quiet">{detail}</p>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
 const PERMISSIONS: Record<string, { name: string; detail: string; scopes: string[] }> = {
   add: { name: "Only add items", detail: "Can only add items", scopes: ["items:write"] },
   read: { name: "Search and read text", detail: "Can search and read text, not images", scopes: ["items:read"] },
@@ -446,6 +432,7 @@ const PERMISSIONS: Record<string, { name: string; detail: string; scopes: string
 
 function may(token: Token): string {
   const same = (scopes: string[]) => scopes.length === token.scopes.length && scopes.every((s) => token.scopes.includes(s));
+  if (token.scopes.includes("tasks:work")) return "Can search, read text, suggest, and ask to see an image";
   return Object.values(PERMISSIONS).find((p) => same(p.scopes))?.detail ?? token.scopes.join(", ");
 }
 
@@ -476,6 +463,14 @@ export function SettingsView({ overview }: { overview?: Overview }) {
     onSuccess: (r) => notice({ text: `The search index was rebuilt from ${r.items} items.` }),
     onError: bad,
   });
+  const reread = useMutation({
+    mutationFn: () => call<{ items: number }>("POST", "/rerun/text"),
+    onSuccess: (r) => {
+      notice({ text: `${r.items} images are being read again.` });
+      client.invalidateQueries();
+    },
+    onError: bad,
+  });
   const used = (t: Token) => (t.last_used_at ? `Last used ${dayName(localDay(new Date(t.last_used_at)))}` : "Never used");
   return (
     <div className="mx-auto max-w-150 p-6">
@@ -484,6 +479,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
           <code className="select-all font-mono text-note">{location.origin}</code>
         </Setting>
       </Group>
+      <AgentSection waiting={overview?.for_agents ?? 0} changed={changed} />
       {!!tokens.data?.length && (
         <Group title="Connected apps">
           {tokens.data.map((t) => (
@@ -495,7 +491,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
       )}
       <Group
         title="Connect a new app"
-        note="The token is shown once. Enter it and the address in the other app."
+        note="The token is shown once. Copy Connection puts it and the address on the clipboard for Oculi."
       >
         {secret ? (
           <div className="flex items-center gap-2 py-2.5">
@@ -506,6 +502,17 @@ export function SettingsView({ overview }: { overview?: Overview }) {
             >
               <Copy size={14} />
             </IconButton>
+            <Button
+              primary
+              title="The address and the token together, as Oculi reads them"
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(`${location.origin}#token=${secret}`)
+                  .then(() => notice({ text: "Connection copied. In Oculi's menu, choose Cerebri, then connect." }), bad)
+              }
+            >
+              Copy Connection
+            </Button>
             <Button onClick={() => setSecret(null)}>Done</Button>
           </div>
         ) : (
@@ -550,6 +557,11 @@ export function SettingsView({ overview }: { overview?: Overview }) {
       <Group title="Storage" note="Your originals are ordinary files. Nothing in this folder is changed after it is saved.">
         <Setting name="Files">
           <code className="truncate font-mono text-note">{overview?.root}</code>
+        </Setting>
+        <Setting name="Text in images" detail="Read all images again, for example after a new version of macOS.">
+          <Button disabled={reread.isPending} onClick={() => reread.mutate()}>
+            Read Again
+          </Button>
         </Setting>
         <Setting name="Search index" detail="Made from the library. Rebuild it if a search misses something.">
           <Button disabled={rebuild.isPending} onClick={() => rebuild.mutate()}>

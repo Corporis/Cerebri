@@ -13,6 +13,7 @@ use crate::ocr::Line;
 use crate::page::{Failure, Page};
 use crate::picture::{self, Color};
 use crate::search::reindex;
+use crate::understanding::Understanding;
 use crate::{Error, Item, Kind, Library, Result, files, millis};
 
 /// Minutes to wait after the first, second and third failure. Then the user decides.
@@ -27,6 +28,7 @@ pub enum Stage {
     Properties,
     Text,
     Page,
+    Understanding,
 }
 
 impl Stage {
@@ -73,6 +75,7 @@ enum Outcome {
     Properties { width: u32, height: u32, colors: Vec<Color> },
     Text(Vec<Line>),
     Page(Page),
+    Understood(String, Box<Understanding>),
     Skipped(&'static str),
 }
 
@@ -87,7 +90,7 @@ fn later(error: impl std::fmt::Display) -> Failure {
 impl Library {
     /// Work cut off by a crash or a quit starts again.
     pub(crate) async fn recover_jobs(&self) -> Result<()> {
-        sqlx::query("UPDATE jobs SET state = 'waiting' WHERE state = 'running'")
+        sqlx::query("UPDATE jobs SET state = 'waiting' WHERE state = 'running' AND claim IS NULL")
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -125,6 +128,19 @@ impl Library {
         Ok(())
     }
 
+    /// Runs a stage again for everything, such as text after a new macOS.
+    pub async fn rerun(&self, stage: Stage) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE jobs SET state = 'waiting', attempts = 0, next_try_ms = 0, error = NULL
+             WHERE stage = ? AND state NOT IN ('waiting', 'running')",
+        )
+        .bind(stage)
+        .execute(&self.pool)
+        .await?;
+        self.work.notify_one();
+        Ok(done.rows_affected())
+    }
+
     /// A stage that is already running finishes, but its result is dropped.
     pub async fn cancel(&self, item: &Item, stage: Stage) -> Result<()> {
         self.set_state(item, stage, "cancelled", "state IN ('waiting', 'running')").await
@@ -132,7 +148,7 @@ impl Library {
 
     async fn set_state(&self, item: &Item, stage: Stage, state: &str, only_if: &str) -> Result<()> {
         let done = sqlx::QueryBuilder::new(
-            "UPDATE jobs SET attempts = 0, next_try_ms = 0, error = NULL, state = ",
+            "UPDATE jobs SET attempts = 0, claims = 0, claim = NULL, next_try_ms = 0, error = NULL, state = ",
         )
         .push_bind(state)
         .push(", updated_ms = ")
@@ -173,15 +189,21 @@ impl Library {
     /// Takes the next job and finishes it. False if there is none.
     pub async fn run_one(&self) -> Result<bool> {
         let now = millis(OffsetDateTime::now_utc());
+        self.expire_claims().await?;
+        let model_is_ready = self.model_is_ready().await?;
         let job: Option<Job> = sqlx::query_as(
             "UPDATE jobs SET state = 'running', attempts = attempts + 1, updated_ms = ?
              WHERE id = (SELECT j.id FROM jobs j JOIN items i ON i.id = j.item_id
                WHERE j.state = 'waiting' AND j.next_try_ms <= ? AND i.trashed_at IS NULL
-               ORDER BY j.next_try_ms, j.id LIMIT 1)
+                 AND (j.stage <> 'understanding' OR (? AND NOT EXISTS (
+                   SELECT 1 FROM jobs t WHERE t.item_id = i.id AND t.stage = 'text'
+                     AND t.state IN ('waiting', 'running'))))
+               ORDER BY j.stage = 'understanding', j.next_try_ms, j.id LIMIT 1)
              RETURNING id, item_id, stage, attempts",
         )
         .bind(now)
         .bind(now)
+        .bind(model_is_ready)
         .fetch_optional(&self.pool)
         .await?;
         let Some(job) = job else { return Ok(false) };
@@ -218,6 +240,10 @@ impl Library {
     }
 
     async fn perform(&self, job: &Job) -> std::result::Result<Outcome, Failure> {
+        if job.stage == Stage::Understanding {
+            let (provider, result) = self.understand(job.item_id).await?;
+            return Ok(Outcome::Understood(provider, Box::new(result)));
+        }
         let uid: String = sqlx::query_scalar("SELECT uid FROM items WHERE id = ?")
             .bind(job.item_id)
             .fetch_one(&self.pool)
@@ -297,6 +323,10 @@ impl Library {
     async fn record(&self, db: &mut SqliteConnection, item: i64, outcome: Outcome) -> Result<()> {
         match outcome {
             Outcome::Skipped(_) | Outcome::Thumbnail => return Ok(()),
+            Outcome::Understood(provider, result) => {
+                self.store_understanding(db, item, &provider, *result, true).await?;
+                return Ok(());
+            }
             Outcome::Hash(hash) => {
                 sqlx::query("UPDATE originals SET phash = ? WHERE item_id = ?")
                     .bind(hash as i64)

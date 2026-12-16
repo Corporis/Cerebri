@@ -1,0 +1,23 @@
+[package]
+name = "cerebri-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+cerebri-core.workspace = true
+reqwest = { workspace = true, features = ["json", "system-proxy"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[dev-dependencies]
+axum = "0.8"
+
+[lints]
+workspace = true

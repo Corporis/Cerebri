@@ -98,7 +98,7 @@ id = "OCR-RERUN-001"
 title = "Read again, for one item or all, after a change of engine or language"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 # --- Search -----------------------------------------------------------------
 
@@ -137,21 +137,22 @@ id = "FIND-SENTENCE-001"
 title = "Describe an image in a sentence; the conditions drawn from it are shown and can be changed"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "FIND-QUERY-001"
 title = "Typed filters with and, or, not and brackets"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "FIND-SEMANTIC-001"
 title = "Search by meaning with text embeddings made on this Mac, merged with full text"
 approach = "replace"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "By words only: aliases in Chinese and English from the description, and synonyms from sentence search. The embeddings built into macOS found 3 to 5 of 10 test searches and are not used."
 
 # --- Indexing images (spec/indexing.md) --------------------------------------
 
@@ -182,28 +183,29 @@ id = "INDEX-INTENT-001"
 title = "Only captures saved on purpose go to a model by default; the rest are saved and read locally"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "INDEX-VISION-001"
 title = "A light vision model returns a structured result; empty when unknown"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "INDEX-TAGS-001"
 title = "Tags already used on similar items are offered to the model first"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "INDEX-RELATED-001"
 title = "Related items are found in the background"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "By shared words and by what an agent suggests, worked out when an item is opened."
 
 [[feature]]
 id = "INDEX-IMAGE-EMBED-001"
@@ -228,63 +230,66 @@ id = "AGENT-DESCRIBE-001"
 title = "An agent describes an image and suggests tags; off by default, for selected images only"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-SUGGEST-001"
 title = "Agent output is a suggestion, stored apart; it never replaces what the user wrote"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-CHATGPT-001"
 title = "Use a ChatGPT plan through Sign in with ChatGPT"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
+note = "Through the sign-in of the installed Codex, not a sign-in of Cerebri's own."
 
 [[feature]]
 id = "AGENT-KEY-001"
 title = "Use an API key with OpenAI, Claude or a compatible address; key in Keychain; monthly limit"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "Tested against a stand-in, not yet with a real key. The limit counts questions, not money."
 
 [[feature]]
 id = "AGENT-LOCAL-001"
 title = "Use a model running on this Mac"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "Any OpenAI-compatible address on this Mac. Tested against a stand-in, not with a real model."
 
 [[feature]]
 id = "AGENT-MCP-001"
 title = "MCP server: Codex, Claude Code and others search and read text"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-ORIGINAL-001"
 title = "An agent sees an original only after the user allows it, each time by default"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-KEEPOUT-001"
 title = "Folders kept from agents never appear in their results"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-LOG-001"
 title = "Every agent search and view is listed, on this Mac only"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-SUMMARY-001"
@@ -298,35 +303,37 @@ id = "AGENT-WORK-001"
 title = "New captures wait in a queue that Codex or Claude Code works through in the background"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-WORK-002"
 title = "Background agents see images only after a separate permission, for new captures only"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-CODEX-ADAPTER-001"
 title = "CodexAppServerAdapter for batches, signed in with ChatGPT"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-CLAUDE-ADAPTER-001"
 title = "ClaudeCodeCliAdapter for batches, by API key; by subscription once Anthropic confirms"
 approach = "new"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "Works on a Claude plan, and stays off unless CEREBRI_RUN_CLAUDE_CODE is set: see indexing.md."
 
 [[feature]]
 id = "AGENT-PLUGIN-001"
 title = "Plugins for Claude Code and Codex with the MCP connection and shared skills"
 approach = "replace"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "Written by Settings > Connect. Run in Claude Code; the one for Codex is not yet installed anywhere."
 
 # --- Clients ----------------------------------------------------------------
 
@@ -343,21 +350,22 @@ id = "CLI-001"
 title = "Command line: add, search, get, status, export, mcp"
 approach = "rewrite"
 phase = "C"
-status = "todo"
+status = "partial"
+note = "export comes with phase F."
 
 [[feature]]
 id = "OCULI-001"
 title = "Oculi sends finished captures by itself; on by default once connected"
 approach = "new"
 phase = "D"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "OCULI-QUEUE-001"
 title = "Oculi queues captures while Cerebri is closed; filed on the day they were taken"
 approach = "new"
 phase = "D"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "DESKTOP-MAC-001"

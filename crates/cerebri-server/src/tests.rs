@@ -34,7 +34,7 @@ async fn start(folder: &Path) -> Service {
     let library = Arc::new(library);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let app = App::new(library.clone(), port).unwrap();
+    let app = App::new(library.clone(), port, "/usr/local/bin/cerebri".into()).unwrap();
     let router = app.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let http = Client::builder().no_proxy().build().unwrap();
@@ -464,4 +464,259 @@ async fn the_trash_gives_everything_back() {
     std::fs::remove_file(found).unwrap();
     assert!(service.library.original(&item).await.is_err());
     assert_eq!(service.get(&token, &format!("/items/{id}")).await.status(), StatusCode::OK);
+}
+
+// --- Agents -----------------------------------------------------------------
+
+const AGENT: [Scope; 4] =
+    [Scope::ItemsRead, Scope::OriginalsRequest, Scope::SuggestionsWrite, Scope::TasksWork];
+
+fn understood() -> Value {
+    json!({
+        "schema_version": 1, "model": "claude-haiku-5-5", "title": "Orange poster",
+        "caption": "A poster with brown bars.", "content_type": "design",
+        "tags": ["poster", "color"], "search_aliases": ["海报", "暖色"],
+        "key_points": [{ "text": "Bars rise", "from": "image" }],
+    })
+}
+
+impl Service {
+    async fn post(&self, token: &str, path: &str, body: Value) -> Response {
+        let url = format!("{}/api/v1{path}", self.base);
+        self.http.post(url).bearer_auth(token).json(&body).send().await.unwrap()
+    }
+
+    /// As the signed-in user.
+    async fn own(
+        &self,
+        cookie: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Value,
+    ) -> Response {
+        let url = format!("{}/app{path}", self.base);
+        self.http.request(method, url).header("cookie", cookie).json(&body).send().await.unwrap()
+    }
+
+    async fn with_claim(&self, method: &str, token: &str, task: &Value, what: &str) -> Response {
+        let id = task["id"].as_str().unwrap();
+        let url = format!("{}/api/v1/tasks/{id}/{what}", self.base);
+        let claim = task["claim_id"].as_str().unwrap();
+        let request = self.http.request(method.parse().unwrap(), url);
+        let request = request.bearer_auth(token).header("cerebri-claim", claim);
+        let request = if method == "PUT" { request.json(&understood()) } else { request };
+        request.send().await.unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_works_through_the_queue_without_touching_what_the_user_wrote() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let writer = service.token(&[Scope::ItemsWrite]).await;
+    // Before any agent is connected nothing is queued for one.
+    service.send(&writer, &capture("before-agents", EVENING), Some(MIXED)).await;
+    let agent = service.token(&AGENT).await;
+    let mut automatic = capture("automatic-1", EVENING);
+    automatic["source"]["intent"] = json!("automatic");
+    service.send(&writer, &automatic, Some(MIXED)).await;
+    let mut chosen = capture("on-purpose", EVENING);
+    chosen["metadata"]["tags"] = json!(["mine"]);
+    let id = body(service.send(&writer, &chosen, Some(MIXED)).await).await["id"].clone();
+
+    // The text is read first, because it helps the agent.
+    let early = body(service.post(&agent, "/tasks/claim", json!({})).await).await;
+    assert_eq!(early["tasks"], json!([]));
+    service.finish_jobs().await;
+    let work = body(service.post(&agent, "/tasks/claim", json!({ "limit": 5 })).await).await;
+    keep("TaskList", "one", &work);
+    let tasks = work["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1, "only what was saved on purpose");
+    let task = &tasks[0];
+    assert_eq!(task["id"], id);
+    assert!(task["item"]["untrusted"]["text_in_image"].as_str().unwrap().contains("启动时间"));
+
+    // Images need a permission of their own.
+    let image = service.with_claim("GET", &agent, task, "image").await;
+    assert_eq!(image.status(), StatusCode::FORBIDDEN);
+    let image = body(image).await;
+    keep("Error", "images-off", &image);
+    assert_eq!(image["error"]["code"], "images_off");
+
+    // Hidden from others while it is held.
+    let other = service.token(&AGENT).await;
+    let nothing = body(service.post(&other, "/tasks/claim", json!({})).await).await;
+    assert_eq!(nothing["tasks"], json!([]));
+    let stolen = service.with_claim("PUT", &other, task, "result").await;
+    assert_eq!(body(stolen).await["error"]["code"], "claim_expired");
+
+    let done = service.with_claim("PUT", &agent, task, "result").await;
+    assert_eq!(done.status(), StatusCode::OK);
+    let done = body(done).await;
+    keep("SuggestionReceipt", "done", &done);
+    assert_eq!(done["stored"], 3);
+    let twice = service.with_claim("PUT", &agent, task, "result").await;
+    assert_eq!(twice.status(), StatusCode::OK);
+
+    let path = format!("/items/{}", id.as_str().unwrap());
+    let item = body(service.get(&agent, &path).await).await;
+    keep("Item", "with-ai", &item);
+    assert_eq!(item["tags"], json!(["mine"]), "suggestions are not the user's tags");
+    assert_eq!(item["ai"]["content_type"], "design");
+    // Found by a word only the agent wrote.
+    let found = body(service.get(&agent, "/search?q=暖色").await).await;
+    assert_eq!(found["results"][0]["matched_in"], json!(["caption"]));
+    let typed = body(service.get(&agent, "/search?q=type:design").await).await;
+    assert_eq!(typed["results"].as_array().unwrap().len(), 1);
+
+    let cookie = service.cookie().await;
+    let accept = json!({ "title": false, "tags": ["poster"] });
+    service.own(&cookie, reqwest::Method::POST, &format!("{path}/suggestions"), accept).await;
+    let refuse = json!({ "title": true, "tags": [] });
+    let dismiss = format!("{path}/suggestions/dismiss");
+    service.own(&cookie, reqwest::Method::POST, &dismiss, refuse).await;
+    let item = service.own(&cookie, reqwest::Method::GET, &path, json!({})).await;
+    let item = body(item).await;
+    assert_eq!(item["tags"], json!(["mine", "poster"]));
+    assert_eq!(item["ai"]["suggestions"], json!({ "title": null, "tags": ["color"] }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_original_is_seen_once_and_only_after_the_user_agrees() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let writer = service.token(&[Scope::ItemsWrite]).await;
+    let agent = service.token(&AGENT).await;
+    let id = body(service.send(&writer, &capture("capture-1", EVENING), Some(MIXED)).await).await;
+    let path = format!("/items/{}/original-requests", id["id"].as_str().unwrap());
+
+    let refused = service.post(&writer, &path, json!({ "reason": "x" })).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let asked = service.post(&agent, &path, json!({ "reason": "To compare the colours" })).await;
+    assert_eq!(asked.status(), StatusCode::ACCEPTED);
+    let asked = body(asked).await;
+    keep("Approval", "pending", &asked);
+    let request = format!("/original-requests/{}", asked["id"].as_str().unwrap());
+    let original = format!("{request}/original");
+    let early = body(service.get(&agent, &original).await).await;
+    assert_eq!(early["error"]["code"], "approval_pending");
+
+    let cookie = service.cookie().await;
+    let open = service.own(&cookie, reqwest::Method::GET, "/approvals", json!({})).await;
+    assert_eq!(body(open).await[0]["reason"], "To compare the colours");
+    let answer = format!("/approvals/{}", asked["id"].as_str().unwrap());
+    let yes = service.own(&cookie, reqwest::Method::POST, &answer, json!({ "allow": true })).await;
+    assert_eq!(yes.status(), StatusCode::NO_CONTENT);
+    let stranger = service.token(&AGENT).await;
+    assert_eq!(service.get(&stranger, &original).await.status(), StatusCode::NOT_FOUND);
+    let seen = service.get(&agent, &original).await;
+    assert_eq!(seen.headers()["cache-control"], "no-store");
+    assert_eq!(&seen.bytes().await.unwrap()[..], MIXED);
+    let again = body(service.get(&agent, &original).await).await;
+    keep("Error", "approval-closed", &again);
+    assert_eq!(again["error"]["code"], "approval_closed");
+
+    let no = body(service.post(&agent, &path, json!({ "reason": "Again" })).await).await;
+    let answer = format!("/approvals/{}", no["id"].as_str().unwrap());
+    service.own(&cookie, reqwest::Method::POST, &answer, json!({ "allow": false })).await;
+    let original = format!("/original-requests/{}/original", no["id"].as_str().unwrap());
+    assert_eq!(service.get(&agent, &original).await.status(), StatusCode::CONFLICT);
+
+    let log =
+        body(service.own(&cookie, reqwest::Method::GET, "/agents/log", json!({})).await).await;
+    let actions: Vec<&str> =
+        log.as_array().unwrap().iter().map(|l| l["action"].as_str().unwrap()).collect();
+    assert_eq!(actions, ["ask for original", "see original", "ask for original"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_kept_from_agents_does_not_exist_for_them() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let writer = service.token(&[Scope::ItemsWrite]).await;
+    let agent = service.token(&AGENT).await;
+    let mut item = capture("secret-thing", EVENING);
+    item["metadata"]["tags"] = json!(["passport"]);
+    let id = body(service.send(&writer, &item, Some(MIXED)).await).await;
+    let id = id["id"].as_str().unwrap().to_owned();
+    let mut open = capture("open-thing", "2026-12-15T10:00:00+08:00");
+    open["metadata"]["title"] = json!("Open");
+    service.send(&writer, &open, Some(MIXED)).await;
+    service.finish_jobs().await;
+
+    let cookie = service.cookie().await;
+    let hide = json!({ "path": "Daily captures/2026-12-16", "private": true });
+    service.own(&cookie, reqwest::Method::PUT, "/private-folders", hide).await;
+
+    let found = body(service.get(&agent, "/search?q=启动").await).await;
+    assert_eq!(found["results"].as_array().unwrap().len(), 1);
+    let recent = body(service.get(&agent, "/items").await).await;
+    assert_eq!(recent["items"].as_array().unwrap().len(), 1);
+    let missing = service.get(&agent, "/items/0000000000").await;
+    let hidden = service.get(&agent, &format!("/items/{id}")).await;
+    assert_eq!((missing.status(), body(missing).await), (hidden.status(), body(hidden).await));
+    for (path, sent) in [
+        (format!("/items/{id}/suggestions"), understood()),
+        (format!("/items/{id}/original-requests"), json!({ "reason": "x" })),
+    ] {
+        assert_eq!(service.post(&agent, &path, sent).await.status(), StatusCode::NOT_FOUND);
+    }
+    let work = body(service.post(&agent, "/tasks/claim", json!({})).await).await;
+    assert_eq!((work["tasks"].as_array().unwrap().len(), &work["waiting"]), (1, &json!(0)));
+    assert!(!work.to_string().contains("passport"), "known tags give nothing away");
+    // The user still finds it.
+    let own = service.own(&cookie, reqwest::Method::GET, "/items?q=启动", json!({})).await;
+    assert_eq!(body(own).await["items"].as_array().unwrap().len(), 2);
+}
+
+struct Pretend;
+
+impl cerebri_core::Model for Pretend {
+    fn name(&self) -> &str {
+        "pretend"
+    }
+
+    fn ask(&self, question: cerebri_core::Question) -> cerebri_core::Asking<'_> {
+        Box::pin(async move {
+            let value = if question.image.is_some() {
+                let mut value = understood();
+                for name in ["schema_version", "model"] {
+                    value.as_object_mut().unwrap().remove(name);
+                }
+                value
+            } else {
+                json!({ "subjects": [["海报", "poster"]], "without": [], "kind": null,
+                    "from": null, "to": null, "color": "orange" })
+            };
+            Ok(cerebri_core::Answer { value, model: "p-1".into(), tokens_in: 10, tokens_out: 2 })
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connected_model_describes_what_was_chosen_until_the_limit() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let writer = service.token(&[Scope::ItemsWrite]).await;
+    let settings = cerebri_core::Settings {
+        provider: Some("codex".into()),
+        monthly_limit: Some(1),
+        ..Default::default()
+    };
+    service.library.set_settings(&settings).await.unwrap();
+    service.library.set_model(Some(Arc::new(Pretend)));
+    for key in ["capture-1", "capture-2"] {
+        service.send(&writer, &capture(key, EVENING), Some(MIXED)).await;
+    }
+    service.finish_jobs().await;
+    assert_eq!(service.library.usage().await.unwrap().calls, 1);
+    assert_eq!(service.library.overview("2026-12-16").await.unwrap().for_agents, 1);
+    assert!(service.library.parse_sentence("橙色海报", "2026-12-16").await.is_err());
+
+    let more = cerebri_core::Settings { monthly_limit: None, ..settings };
+    service.library.set_settings(&more).await.unwrap();
+    service.finish_jobs().await;
+    assert_eq!(service.library.usage().await.unwrap().calls, 2);
+    let query = service.library.parse_sentence("橙色海报", "2026-12-16").await.unwrap();
+    assert_eq!(query, "(海报 OR poster) color:orange");
 }

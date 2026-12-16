@@ -67,6 +67,20 @@ pub fn thumbnail(picture: &DynamicImage) -> image::ImageResult<(Vec<u8>, &'stati
     }
 }
 
+/// The long side models look at; more is paid for and then scaled down.
+const FOR_MODEL: u32 = 1568;
+
+/// A JPEG without any of the original's metadata.
+pub fn for_model(picture: &DynamicImage) -> image::ImageResult<Vec<u8>> {
+    let long = picture.width().max(picture.height());
+    let scaled =
+        (long > FOR_MODEL).then(|| picture.resize(FOR_MODEL, FOR_MODEL, FilterType::Triangle));
+    let mut out = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+    scaled.as_ref().unwrap_or(picture).to_rgb8().write_with_encoder(encoder)?;
+    Ok(out)
+}
+
 /// Difference hash: stays nearly the same when an image is scaled or recompressed.
 pub fn perceptual_hash(picture: &DynamicImage) -> u64 {
     let small = picture.resize_exact(9, 8, FilterType::Triangle).to_luma8();

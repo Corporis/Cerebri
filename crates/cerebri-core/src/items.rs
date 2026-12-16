@@ -13,6 +13,7 @@ use crate::jobs::Stage;
 use crate::ocr::Line;
 use crate::picture::{Color, Lab};
 use crate::search::{ITEM_COLUMNS, reindex};
+use crate::understanding::queue_understanding;
 use crate::{Error, Library, Result, Upload, files, hex, millis, picture, random_hex, rfc3339};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -122,6 +123,13 @@ pub struct Item {
     pub page_site: Option<String>,
     pub page_text: Option<String>,
     pub image_text: Option<String>,
+    pub ai_title: Option<String>,
+    pub ai_caption: Option<String>,
+    pub ai_words: Option<String>,
+    /// The user marked this item itself as private.
+    pub private: bool,
+    /// Kept from agents and models, by its own mark or by its folder.
+    pub kept_out: bool,
     tag_list: Option<String>,
 }
 
@@ -132,6 +140,7 @@ pub struct Edit {
     pub title: Option<String>,
     pub note: Option<String>,
     pub tags: Option<Vec<String>>,
+    pub private: Option<bool>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -151,6 +160,8 @@ pub struct Overview {
     pub items: i64,
     pub captures_today: i64,
     pub in_progress: i64,
+    /// Waiting for a model or an agent. Everything else about them is done.
+    pub for_agents: i64,
     pub needs_attention: i64,
     pub trashed: i64,
     pub bytes: i64,
@@ -180,7 +191,8 @@ impl Item {
             line.chars().take(80).collect::<String>()
         };
         let time = || format!("Capture {}", self.captured_at.get(11..16).unwrap_or(""));
-        self.title.clone().or_else(|| self.page_title.clone()).unwrap_or_else(|| match self.kind {
+        let given = self.title.as_ref().or(self.page_title.as_ref()).or(self.ai_title.as_ref());
+        given.cloned().unwrap_or_else(|| match self.kind {
             Kind::Image if self.is_daily_capture() => time(),
             Kind::Image => self
                 .file_name()
@@ -245,7 +257,7 @@ fn check(new: &mut NewItem, has_file: bool) -> Result<()> {
     Ok(())
 }
 
-fn clean_tags(tags: &[String]) -> Result<Vec<String>> {
+pub(crate) fn clean_tags(tags: &[String]) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     for tag in tags {
         let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -404,6 +416,9 @@ impl Library {
             }
             reindex(&mut db, row).await?;
             let item = load(&mut db, &uid).await?;
+            if self.wants_understanding(&mut db, &item).await? {
+                queue_understanding(&mut db, row, false).await?;
+            }
             db.commit().await?;
             Ok(item)
         }
@@ -523,6 +538,13 @@ impl Library {
                 .execute(&mut *db)
                 .await?;
         }
+        if let Some(private) = edit.private {
+            sqlx::query("UPDATE items SET private = ? WHERE id = ?")
+                .bind(private)
+                .bind(item.row)
+                .execute(&mut *db)
+                .await?;
+        }
         if let Some(tags) = edit.tags {
             set_tags(&mut db, item.row, &clean_tags(&tags)?).await?;
         }
@@ -614,6 +636,25 @@ impl Library {
         .await?)
     }
 
+    /// Folders that hold something, newest first.
+    pub async fn folders(&self) -> Result<Vec<String>> {
+        let paths: Vec<String> = sqlx::query_scalar(
+            "SELECT o.path FROM originals o JOIN items i ON i.id = o.item_id
+             WHERE i.trashed_at IS NULL ORDER BY i.captured_ms DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for path in &paths {
+            let parents = Path::new(path).ancestors().skip(1).filter_map(Path::to_str);
+            out.extend(
+                parents.filter(|p| !p.is_empty() && seen.insert(p.to_string())).map(str::to_owned),
+            );
+        }
+        Ok(out)
+    }
+
     pub async fn all_tags(&self) -> Result<Vec<Tag>> {
         Ok(sqlx::query_as(
             "SELECT t.name, count(*) AS count FROM tags t
@@ -662,7 +703,11 @@ impl Library {
                   WHERE i.trashed_at IS NULL AND i.day = ? AND o.path LIKE 'Daily captures/%')
                  AS captures_today,
                (SELECT count(DISTINCT j.item_id) FROM jobs j JOIN items i ON i.id = j.item_id
-                  WHERE i.trashed_at IS NULL AND j.state IN ('waiting', 'running')) AS in_progress,
+                  WHERE i.trashed_at IS NULL AND j.stage <> 'understanding'
+                    AND j.state IN ('waiting', 'running')) AS in_progress,
+               (SELECT count(*) FROM jobs j JOIN items i ON i.id = j.item_id
+                  WHERE i.trashed_at IS NULL AND j.stage = 'understanding'
+                    AND j.state IN ('waiting', 'running')) AS for_agents,
                (SELECT count(DISTINCT j.item_id) FROM jobs j JOIN items i ON i.id = j.item_id
                   WHERE i.trashed_at IS NULL AND j.state = 'failed') AS needs_attention,
                (SELECT count(*) FROM items WHERE trashed_at IS NOT NULL) AS trashed,
@@ -671,6 +716,16 @@ impl Library {
         .bind(today)
         .fetch_one(&self.pool)
         .await?)
+    }
+}
+
+/// The kind to send for a file, judged by its name. Its content decides later.
+pub fn kind_of_name(path: &Path) -> &'static str {
+    let extension = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    match extension.as_str() {
+        "pdf" => "pdf",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "tif" | "tiff" | "heic" | "heif" => "image",
+        _ => "file",
     }
 }
 

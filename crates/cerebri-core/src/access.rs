@@ -6,22 +6,36 @@ use time::OffsetDateTime;
 
 use crate::{Error, Library, Result, hex, millis, random_hex, rfc3339};
 
-/// The scopes that do something today. Others come with their routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
     #[serde(rename = "items:write")]
     ItemsWrite,
     #[serde(rename = "items:read")]
     ItemsRead,
+    #[serde(rename = "originals:request")]
+    OriginalsRequest,
+    #[serde(rename = "suggestions:write")]
+    SuggestionsWrite,
+    #[serde(rename = "tasks:work")]
+    TasksWork,
 }
 
 impl Scope {
-    const ALL: [Scope; 2] = [Scope::ItemsWrite, Scope::ItemsRead];
+    const ALL: [Scope; 5] = [
+        Scope::ItemsWrite,
+        Scope::ItemsRead,
+        Scope::OriginalsRequest,
+        Scope::SuggestionsWrite,
+        Scope::TasksWork,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Scope::ItemsWrite => "items:write",
             Scope::ItemsRead => "items:read",
+            Scope::OriginalsRequest => "originals:request",
+            Scope::SuggestionsWrite => "suggestions:write",
+            Scope::TasksWork => "tasks:work",
         }
     }
 }
@@ -30,6 +44,7 @@ impl Scope {
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub token_id: i64,
+    pub name: String,
     scopes: Vec<Scope>,
 }
 
@@ -110,15 +125,19 @@ impl Library {
     }
 
     pub async fn caller(&self, secret: &str) -> Result<Option<Caller>> {
-        let row: Option<(i64, String)> = sqlx::query_as(
+        let row: Option<(i64, String, String)> = sqlx::query_as(
             "UPDATE tokens SET last_used_at = ? WHERE hash = ? AND revoked_at IS NULL
-             RETURNING id, scopes",
+             RETURNING id, name, scopes",
         )
         .bind(rfc3339(OffsetDateTime::now_utc()))
         .bind(digest(secret))
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|(token_id, scopes)| Caller { token_id, scopes: Scopes::from(scopes).0 }))
+        Ok(row.map(|(token_id, name, scopes)| Caller {
+            token_id,
+            name,
+            scopes: Scopes::from(scopes).0,
+        }))
     }
 
     /// A browser that opened the link printed at start.

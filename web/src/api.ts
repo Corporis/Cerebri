@@ -1,11 +1,11 @@
 // The service's own interface routes. Cookies sign the browser in.
 
 export type Kind = "image" | "link" | "text";
-export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "url" | "file_name" | "color";
+export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "caption" | "url" | "file_name" | "color";
 export type State = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
 export interface Stage {
-  stage: "thumbnail" | "text" | "properties" | "hash" | "page";
+  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "understanding";
   state: State;
   attempts: number;
   error: string | null;
@@ -29,6 +29,10 @@ export interface Card {
   height: number | null;
   has_thumbnail: boolean;
   trashed: boolean;
+  caption: string | null;
+  title_by_ai: boolean;
+  kept_out: boolean;
+  reason?: string;
   matched_in?: Place[];
   snippet?: string | null;
   stages?: Stage[];
@@ -56,12 +60,55 @@ export interface Item extends Card {
   application: string | null;
   window_title: string | null;
   device: string | null;
+  related: Card[];
+  private: boolean;
+  ai: Described | null;
+}
+
+export interface Described {
+  provider: string;
+  created_at: string;
+  suggestions: { title: string | null; tags: string[] };
+  result: {
+    model: string | null;
+    caption: string | null;
+    summary: string | null;
+    content_type: string | null;
+    key_points: { text: string; from: "image" | "text" }[];
+  };
+}
+
+export interface AgentSettings {
+  provider: string | null;
+  model: string | null;
+  address: string | null;
+  monthly_limit: number | null;
+  paused: boolean;
+  every_capture: boolean;
+  images_since_ms: number | null;
+}
+
+export interface Agents {
+  settings: AgentSettings;
+  usage: { calls: number; tokens_in: number; tokens_out: number };
+  providers: { id: string; ready: boolean; why_not: string | null; has_key: boolean }[];
+  private_folders: string[];
+}
+
+export interface Approval {
+  id: string;
+  who: string;
+  reason: string;
+  expires_at: string;
+  item: Card;
 }
 
 export interface Overview {
   items: number;
   captures_today: number;
   in_progress: number;
+  for_agents: number;
+  approvals: number;
   needs_attention: number;
   trashed: number;
   bytes: number;

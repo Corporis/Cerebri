@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 
 import "./style.css";
 import { type Adding, add, call, fromText, get, localDay, type Overview, Refused } from "./api";
+import { ApprovalDialog, SentenceButton } from "./agents";
 import { Detail } from "./detail";
 import { Button, busy, Empty, IconButton, NoticeHost, size, useNotice } from "./parts";
 import { DailyView, type Filters, InboxView, LibraryView, Row, SearchView, SettingsView, TrashView } from "./views";
@@ -109,11 +110,11 @@ function App() {
   const overview = useQuery({
     queryKey: ["overview"],
     queryFn: () => get<Overview>(`/overview?today=${localDay()}`),
-    refetchInterval: (query) => (busy(query.state.data) ? 1000 : 5000),
+    refetchInterval: (query) => (busy(query.state.data) ? 1000 : 3000),
   });
   const o = overview.data;
   // Captures arrive from other apps, so the lists follow the counts.
-  const pulse = o && `${o.items}-${o.in_progress}-${o.needs_attention}-${o.trashed}`;
+  const pulse = o && `${o.items}-${o.in_progress}-${o.needs_attention}-${o.for_agents}-${o.trashed}`;
   useEffect(() => {
     if (!pulse) return;
     for (const key of ["items", "days", "inbox", "tags"]) client.invalidateQueries({ queryKey: [key] });
@@ -246,6 +247,7 @@ function App() {
             }}
             className="min-w-0 flex-1 outline-none placeholder:text-quiet"
           />
+          <SentenceButton text={q} set={setQ} />
           {q ? (
             <button type="button" aria-label="Clear the search" onClick={() => setQ("")} className="text-quiet hover:text-ink">
               <X size={13} />
@@ -265,7 +267,7 @@ function App() {
         </Row>
         <Row
           icon={<Inbox size={15} />}
-          count={o && o.in_progress + o.needs_attention}
+          count={o && o.in_progress + o.needs_attention + o.for_agents}
           on={view === "inbox"}
           onClick={() => show("inbox")}
         >
@@ -301,6 +303,7 @@ function App() {
           <p className="rounded-md bg-card px-3 py-2 text-title font-medium">Drop to save</p>
         </div>
       )}
+      {!!o?.approvals && <ApprovalDialog />}
       {adding && <AddDialog close={() => setAdding(false)} send={send} />}
     </div>
   );

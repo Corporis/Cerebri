@@ -1,7 +1,6 @@
 //! The parts every route shares: state, the checks at the door, static files.
 
-use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -10,7 +9,7 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use cerebri_core::Library;
+use cerebri_core::{Library, write_private};
 use rust_embed::RustEmbed;
 
 use crate::reply::Failure;
@@ -22,6 +21,8 @@ pub const MAX_UPLOAD: u64 = 100 << 20;
 pub struct App {
     pub library: Arc<Library>,
     port: u16,
+    /// What agents start for `mcp`.
+    pub command_line: PathBuf,
     /// Good for one sign-in, then replaced.
     key: Arc<Mutex<String>>,
 }
@@ -41,10 +42,14 @@ fn new_key() -> String {
 }
 
 impl App {
-    pub fn new(library: Arc<Library>, port: u16) -> io::Result<Self> {
-        let app = App { library, port, key: Arc::new(Mutex::new(new_key())) };
+    pub fn new(library: Arc<Library>, port: u16, command_line: PathBuf) -> io::Result<Self> {
+        let app = App { library, port, command_line, key: Arc::new(Mutex::new(new_key())) };
         app.write_link()?;
         Ok(app)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     pub fn sign_in_link(&self) -> String {
@@ -54,16 +59,7 @@ impl App {
 
     /// For `cerebri open`. Only this user can read it.
     fn write_link(&self) -> io::Result<()> {
-        let path = link_file(self.library.data());
-        fs::remove_file(&path).or_else(|e| match e.kind() {
-            io::ErrorKind::NotFound => Ok(()),
-            _ => Err(e),
-        })?;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        options.open(path)?.write_all(self.sign_in_link().as_bytes())
+        write_private(&link_file(self.library.data()), self.sign_in_link().as_bytes())
     }
 
     pub fn use_key(&self, given: &str) -> bool {

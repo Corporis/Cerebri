@@ -21,8 +21,8 @@ Read on 2026-12-16. Check again before release.
 
 | Way | Describe | Work and Find | Why |
 |---|---|---|---|
-| ChatGPT plan | **Yes**, through Sign in with ChatGPT | Yes, Codex as MCP client | OpenAI offers plan usage to open-source, locally run apps, with image input. In preview. [1] [2] |
-| Codex app-server's own sign-in | Not used; the adapter passes the Sign in with ChatGPT token | – | Still allowed for local and open-source apps, but OpenAI recommends moving to Sign in with ChatGPT. Never allowed for commercial or hosted services. [3] |
+| ChatGPT plan, through the installed Codex | **Yes**, with Codex's own sign-in | Yes, Codex as MCP client | Allowed for local and open-source apps, never for commercial or hosted services. [3] |
+| Sign in with ChatGPT | Later | – | OpenAI recommends moving to it, also for open-source, locally run apps. In preview; needs a registered app. [1] [2] |
 | Claude plan (Free, Pro, Max, Ultra) | Not used | **Yes**, the person's own Claude Code | Third-party apps may not offer Claude.ai login or route requests through plan credentials for their users. [4] |
 | Claude API key | Yes | Yes | The documented way for products. [4] |
 | OpenAI API key | Yes | Yes | |
@@ -77,13 +77,15 @@ plan, so the skill asks for tasks first and stops if there are none.
 
 Routine captures need a small model, which also spares the plan. The skill for
 Claude Code asks for Haiku and the one for Codex for Luna, where the plan offers
-them; otherwise the agent's own choice is used. To be tried in phase C.
+them; otherwise the agent's own choice is used. Tried on 2026-12-16 with two drawn
+samples: the skill on Haiku described both in 13 seconds.
 
 ### The queue
 
 | Tool | Does | Scope |
 |---|---|---|
 | `claim_tasks` | hands out up to 10 tasks to one agent for 15 minutes | `tasks:work` |
+| `get_task_image` | the image, if the user allowed it | `tasks:work` |
 | `submit_result` | stores the result as suggestions and closes the task | `tasks:work` |
 | `release_task` | gives a task back, with a reason | `tasks:work` |
 
@@ -112,8 +114,11 @@ Asking each time cannot work in the background, so this is a separate choice,
 
 ### The plugin
 
-One plugin for Claude Code and one for Codex, sharing the skill texts. Each holds
-the MCP connection and these skills:
+One plugin for Claude Code and one for Codex, sharing the skill texts in
+`plugin/skills`. Settings › Connect writes it into Cerebri's data folder, with the
+path of this program, makes a token in a file only the user can read, and shows the
+command that installs it. Cerebri changes nothing in the agent's own settings. Each
+holds the MCP connection and these skills:
 
 | Skill | Does |
 |---|---|
@@ -121,8 +126,6 @@ the MCP connection and these skills:
 | `find-image` | finds an image from a description and says why it matches |
 | `library-checkup` | duplicates, broken links, wrong categories |
 | `distill-knowledge` | relations and key points, with sources |
-
-Published first from Cerebri's own repository.
 
 5. <https://developers.openai.com/codex/automations.md>
 6. <https://code.claude.com/docs/en/desktop-scheduled-tasks.md>
@@ -138,17 +141,18 @@ One interface, three providers: ChatGPT sign-in, API key, local model.
 
 ```text
 understand(image, recognised text, known tags) -> the AI result in indexing.md
-parse(sentence, today, time zone)          -> { words[], kind?, from?, to?, colours[] }
+parse(sentence, today)                     -> { subjects[][], without[], kind?, from?, to?, color? }
 ```
 
 - The answer must match a JSON Schema. Anything else is a failed job.
 - The model gets no tools, files or network. The worst a hostile image can do is
   a wrong description, and that is stored as a suggestion.
 - The image is scaled to 1568 px on the long side and stripped of metadata.
-- `parse` sends the sentence only. Without an agent the words are searched as
+- `parse` sends the sentence only. Cerebri writes the query from the answer, in the
+  language of the search field (`query.rs`), where the user sees and changes it. Without an agent the words are searched as
   they are.
-- Each call records provider, model, time and tokens. The monthly limit is an
-  estimate from those tokens and stops new jobs when reached.
+- Each call records provider, model, time and tokens. The monthly limit counts
+  questions, since prices change, and stops new ones when reached.
 
 ## Find
 

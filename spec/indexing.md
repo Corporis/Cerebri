@@ -126,20 +126,24 @@ there is no official Rust SDK. To get right:
 an assumed 6,000 tokens in and 800 out, 1,000 captures cost about $1, or $0.50 in
 a batch. An estimate, to be replaced by measured use.
 
-**Embeddings.** Subscriptions are not assumed to include them. The model runs on
-this Mac and is chosen in phase C by the test below.
+**Embeddings.** Subscriptions are not assumed to include them. The ones built into
+macOS were tried on 2026-12-16 with five descriptions and ten searches, half of them
+Chinese: 3 to 5 right, against 2 by chance. Not used. Until a better model is chosen
+by the test below, meaning is covered by `search_aliases` and by the synonyms that
+sentence search adds. A multilingual model would be a download of over 100 MB.
 
 ### CodexAppServerAdapter
 
 Runs `codex app-server` over stdio and speaks its JSON-RPC protocol [3].
 
-- Sign-in: the Sign in with ChatGPT token is passed to the child process as the
-  documentation describes [4]. Cerebri never reads `~/.codex/auth.json`.
+- Sign-in: Codex's own. Cerebri never reads `~/.codex/auth.json`. Passing a Sign in
+  with ChatGPT token [4] comes later.
 - A task: `thread/start`, then `turn/start` with a `localImage` input and an
   `outputSchema`. Only `turn/completed` with status `completed` counts.
 - Read-only sandbox, approvals refused, an empty working directory holding copies
   of the images of this batch.
-- Cerebri renews the token and restarts the child process.
+- Commands, web search, plugins and the person's other MCP servers are switched off.
+  One process for each question, about 6 seconds with Luna on 2026-12-16.
 - For open-source, locally run use. A commercial or hosted Cerebri needs OpenAI's
   approval first.
 
@@ -156,7 +160,7 @@ Runs the installed, unmodified `claude` program in print mode [5].
   Anthropic's page both forbids third parties to route requests through plan
   credentials for their users and allows running the unmodified program signed in
   by the user, under its commercial terms [6]. Until Anthropic confirms which
-  applies, this mode is built but off in published versions. The pull queue in
+  applies, this mode is built but off unless `CEREBRI_RUN_CLAUDE_CODE` is set. The pull queue in
   agents.md gives the same result with the subscription and has no such question.
 - Cerebri never offers Claude login and never reads or stores its credentials.
 

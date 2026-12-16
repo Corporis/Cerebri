@@ -1,13 +1,17 @@
-//! The public API, spec/api-v1.yaml. Agents and their routes come in phase C.
+//! The public API, spec/api-v1.yaml.
 
 use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRef, FromRequestParts, Multipart, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
-use axum::routing::get;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use cerebri_core::{Caller, Filter, Hit, Item, Kind, Library, NewItem, Scope, Shelf, Upload};
+use cerebri_core::{
+    Approval, CONTENT_TYPES, Caller, Filter, Hit, INSTRUCTIONS, Item, Kind, Library, NewItem,
+    Scope, Shelf, Understanding, Upload,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -21,6 +25,14 @@ pub fn routes() -> Router<App> {
         .route("/items/{id}", get(read))
         .route("/items/{id}/status", get(status))
         .route("/search", get(search))
+        .route("/items/{id}/original-requests", post(request_original))
+        .route("/items/{id}/suggestions", post(suggest))
+        .route("/original-requests/{id}", get(original_request))
+        .route("/original-requests/{id}/original", get(original))
+        .route("/tasks/claim", post(claim))
+        .route("/tasks/{id}/image", get(task_image))
+        .route("/tasks/{id}/result", put(finish_task))
+        .route("/tasks/{id}/release", post(release_task))
         .fallback(async || Failure::not_found())
 }
 
@@ -48,6 +60,27 @@ where
 impl Client {
     fn needs(&self, scope: Scope) -> Reply<()> {
         if self.0.may(scope) { Ok(()) } else { Err(Failure::scope(scope.name())) }
+    }
+}
+
+impl Client {
+    /// For the list of what agents did. It stays on this machine.
+    async fn note(&self, app: &App, action: &str, detail: &str, found: Option<i64>) -> Reply<()> {
+        Ok(app.library.log_access(&self.0.name, action, detail, found).await?)
+    }
+}
+
+/// A JSON body, with the same answer to a wrong one as everywhere else.
+struct Body<T>(T);
+
+impl<S: Send + Sync, T: serde::de::DeserializeOwned> axum::extract::FromRequest<S> for Body<T> {
+    type Rejection = Failure;
+
+    async fn from_request(request: axum::extract::Request, state: &S) -> Reply<Self> {
+        match Json::from_request(request, state).await {
+            Ok(Json(body)) => Ok(Body(body)),
+            Err(e) => Err(Failure::invalid(e.body_text())),
+        }
     }
 }
 
@@ -125,6 +158,7 @@ fn summary(item: &Item, snippet: Option<&str>) -> Value {
         "tags": item.tags(),
         "untrusted": {
             "title": item.shown_title(),
+            "caption": item.ai_caption,
             "snippet": snippet,
             "window_title": item.window_title,
             "url": item.url,
@@ -165,8 +199,14 @@ async fn list(
     client.needs(Scope::ItemsRead)?;
     let Query(query) = query.map_err(|e| Failure::invalid(e.body_text()))?;
     let (offset, limit) = query.page()?;
-    let filter = Filter { daily_only: query.day.is_some(), day: query.day, ..Filter::default() };
+    let filter = Filter {
+        daily_only: query.day.is_some(),
+        day: query.day,
+        shared_only: true,
+        ..Filter::default()
+    };
     let page = app.library.find(&filter, offset, limit).await?;
+    client.note(&app, "list", "", Some(page.hits.len() as i64)).await?;
     let items: Vec<Value> = page.hits.iter().map(|hit| summary(&hit.item, None)).collect();
     Ok(Json(json!({ "items": items, "next_cursor": page.next.map(|n| n.to_string()) })))
 }
@@ -179,8 +219,8 @@ async fn search(
     client.needs(Scope::ItemsRead)?;
     let Query(query) = query.map_err(|e| Failure::invalid(e.body_text()))?;
     let (offset, limit) = query.page()?;
-    if query.content_type.is_some() {
-        return Err(Failure::invalid("content_type needs a model, which is not connected yet"));
+    if query.content_type.as_deref().is_some_and(|t| !CONTENT_TYPES.contains(&t)) {
+        return Err(Failure::invalid("this content_type is not known"));
     }
     let filter = Filter {
         q: query.q,
@@ -189,9 +229,13 @@ async fn search(
         from: query.from,
         to: query.to,
         color: query.color,
+        content_type: query.content_type,
+        shared_only: true,
         ..Filter::default()
     };
     let page = app.library.find(&filter, offset, limit).await?;
+    let asked = filter.q.as_deref().unwrap_or("(filters only)");
+    client.note(&app, "search", asked, Some(page.hits.len() as i64)).await?;
     let result = |hit: &Hit| {
         let mut value = summary(&hit.item, hit.snippet.as_deref());
         value["matched_in"] = json!(hit.matched_in);
@@ -207,10 +251,8 @@ async fn read(
     Path(id): Path<String>,
 ) -> Reply<Json<Value>> {
     client.needs(Scope::ItemsRead)?;
-    let item = app.library.item(&id).await?;
-    if item.trashed_at.is_some() {
-        return Err(Failure::not_found());
-    }
+    let item = app.library.shared_item(&id).await?;
+    client.note(&app, "read", &item.shown_title(), None).await?;
     let mut value = summary(&item, None);
     value["saved_at"] = json!(item.saved_at);
     value["client"] = json!(item.client);
@@ -218,7 +260,7 @@ async fn read(
     value["width"] = json!(item.width);
     value["height"] = json!(item.height);
     value["colors"] = json!(app.library.colors(&item).await?);
-    value["ai"] = Value::Null;
+    value["ai"] = json!(app.library.described(&item).await?.map(|d| d.result));
     value["untrusted"]["text_in_image"] = json!(item.image_text);
     value["untrusted"]["text"] = json!(item.body.as_ref().or(item.page_text.as_ref()));
     Ok(Json(value))
@@ -235,4 +277,165 @@ async fn status(
         return Err(Failure::not_found());
     }
     Ok(Json(json!({ "id": item.uid, "stages": app.library.jobs(&item).await? })))
+}
+
+fn approval(a: &Approval) -> Json<Value> {
+    Json(json!({
+        "id": a.id, "item_id": a.item_id, "state": a.state, "expires_at": a.expires_at(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Reason {
+    reason: String,
+}
+
+async fn request_original(
+    State(app): State<App>,
+    client: Client,
+    Path(id): Path<String>,
+    Body(body): Body<Reason>,
+) -> Reply<(StatusCode, Json<Value>)> {
+    client.needs(Scope::OriginalsRequest)?;
+    let found = app.library.request_original(&client.0, &id, &body.reason).await?;
+    client.note(&app, "ask for original", &body.reason, None).await?;
+    Ok((StatusCode::ACCEPTED, approval(&found)))
+}
+
+async fn original_request(
+    State(app): State<App>,
+    client: Client,
+    Path(id): Path<String>,
+) -> Reply<Json<Value>> {
+    client.needs(Scope::OriginalsRequest)?;
+    Ok(approval(&app.library.approval(&client.0, &id).await?))
+}
+
+async fn image(app: &App, item: &Item) -> Reply<Response> {
+    let bytes = tokio::fs::read(app.library.original(item).await?).await?;
+    let kind = item.media_type.clone().unwrap_or_default();
+    Ok(([(header::CONTENT_TYPE, kind)], bytes).into_response())
+}
+
+async fn original(
+    State(app): State<App>,
+    client: Client,
+    Path(id): Path<String>,
+) -> Reply<Response> {
+    client.needs(Scope::OriginalsRequest)?;
+    let item = app.library.use_approval(&client.0, &id).await?;
+    client.note(&app, "see original", &item.shown_title(), None).await?;
+    image(&app, &item).await
+}
+
+async fn suggest(
+    State(app): State<App>,
+    client: Client,
+    Path(id): Path<String>,
+    Body(result): Body<Understanding>,
+) -> Reply<(StatusCode, Json<Value>)> {
+    client.needs(Scope::SuggestionsWrite)?;
+    let stored = app.library.suggest(&client.0, &id, result).await?;
+    client.note(&app, "suggest", &app.library.item(&id).await?.shown_title(), None).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "item_id": id, "stored": stored }))))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claiming {
+    #[serde(default = "ten")]
+    limit: u32,
+}
+
+fn ten() -> u32 {
+    10
+}
+
+async fn claim(
+    State(app): State<App>,
+    client: Client,
+    Body(body): Body<Claiming>,
+) -> Reply<Json<Value>> {
+    client.needs(Scope::TasksWork)?;
+    if !(1..=10).contains(&body.limit) {
+        return Err(Failure::invalid("limit must be 1 to 10"));
+    }
+    let (tasks, waiting) = app.library.claim_tasks(&client.0, body.limit).await?;
+    if !tasks.is_empty() {
+        client.note(&app, "take work", "", Some(tasks.len() as i64)).await?;
+    }
+    let tasks: Vec<Value> = tasks
+        .iter()
+        .map(|task| {
+            let mut item = summary(&task.item, None);
+            item["untrusted"]["text_in_image"] = json!(task.item.image_text);
+            item["untrusted"]["text"] =
+                json!(task.item.body.as_ref().or(task.item.page_text.as_ref()));
+            json!({
+                "id": task.item.uid,
+                "claim_id": task.claim,
+                "claim_expires_at": task.expires_at,
+                "item": item,
+                "image_allowed": task.image_allowed,
+                "known_tags": task.known_tags,
+            })
+        })
+        .collect();
+    Ok(Json(json!({ "tasks": tasks, "waiting": waiting, "instructions": INSTRUCTIONS })))
+}
+
+/// The header `Cerebri-Claim`.
+struct Claim(String);
+
+impl<S: Send + Sync> FromRequestParts<S> for Claim {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Reply<Self> {
+        let claim = parts.headers.get("cerebri-claim").and_then(|v| v.to_str().ok());
+        claim
+            .map(|c| Claim(c.to_owned()))
+            .ok_or_else(|| Failure::invalid("the header Cerebri-Claim is missing"))
+    }
+}
+
+async fn task_image(
+    State(app): State<App>,
+    client: Client,
+    Claim(claim): Claim,
+    Path(id): Path<String>,
+) -> Reply<Response> {
+    client.needs(Scope::TasksWork)?;
+    let item = app.library.task_image(&client.0, &id, &claim).await?;
+    client.note(&app, "see new capture", &item.shown_title(), None).await?;
+    image(&app, &item).await
+}
+
+async fn finish_task(
+    State(app): State<App>,
+    client: Client,
+    Claim(claim): Claim,
+    Path(id): Path<String>,
+    Body(result): Body<Understanding>,
+) -> Reply<Json<Value>> {
+    client.needs(Scope::TasksWork)?;
+    let stored = app.library.finish_task(&client.0, &id, &claim, result).await?;
+    client.note(&app, "describe", &app.library.item(&id).await?.shown_title(), None).await?;
+    Ok(Json(json!({ "item_id": id, "stored": stored })))
+}
+
+async fn release_task(
+    State(app): State<App>,
+    client: Client,
+    Claim(claim): Claim,
+    Path(id): Path<String>,
+    Body(body): Body<Reason>,
+) -> Reply<StatusCode> {
+    client.needs(Scope::TasksWork)?;
+    let length = body.reason.chars().count();
+    if !(1..=300).contains(&length) {
+        return Err(Failure::invalid("reason must have 1 to 300 characters"));
+    }
+    app.library.release_task(&client.0, &id, &claim, &body.reason).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

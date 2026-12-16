@@ -128,27 +128,27 @@ pub struct Query {
 }
 
 impl Query {
+    /// Words only; query.rs reads the rest of the language.
     pub fn parse(source: &str) -> Self {
-        let mut terms: Vec<Term> = source
-            .split_whitespace()
-            .map(|word| split(word, true))
-            .filter(|tokens| !tokens.is_empty())
-            .map(|tokens| {
-                let last = &tokens[tokens.len() - 1].text;
-                let lone =
-                    last.chars().count() == 1 && last.chars().all(|c| class(c) == Class::Pairs);
-                Term { prefix: lone, words: tokens.into_iter().map(|t| t.text).collect() }
-            })
-            .collect();
+        let mut terms: Vec<Term> = source.split_whitespace().filter_map(Term::phrase).collect();
         // Results appear while typing, so the last word may be unfinished.
         if let Some(last) = terms.last_mut() {
-            last.prefix = true;
+            last.leave_open();
         }
         Query { terms }
     }
 
     /// Tokens hold only letters and digits, so quoting them is safe.
     pub fn to_fts(&self) -> Option<String> {
+        self.join(" AND ")
+    }
+
+    /// Any of the words, for ranking.
+    pub fn to_fts_any(&self) -> Option<String> {
+        self.join(" OR ")
+    }
+
+    fn join(&self, with: &str) -> Option<String> {
         if self.terms.is_empty() {
             return None;
         }
@@ -157,7 +157,7 @@ impl Query {
             .iter()
             .map(|t| format!("\"{}\"{}", t.words.join(" "), if t.prefix { " *" } else { "" }))
             .collect();
-        Some(parts.join(" AND "))
+        Some(parts.join(with))
     }
 
     /// Byte range of the first match in `source`.
@@ -180,6 +180,18 @@ impl Query {
 }
 
 impl Term {
+    /// Tokens that follow each other. `None` if there are only signs.
+    pub fn phrase(source: &str) -> Option<Self> {
+        let tokens = split(source, true);
+        let last = &tokens.last()?.text;
+        let lone = last.chars().count() == 1 && last.chars().all(|c| class(c) == Class::Pairs);
+        Some(Term { prefix: lone, words: tokens.into_iter().map(|t| t.text).collect() })
+    }
+
+    pub fn leave_open(&mut self) {
+        self.prefix = true;
+    }
+
     fn find(&self, tokens: &[Token]) -> Option<(usize, usize)> {
         let n = self.words.len();
         tokens.windows(n).find_map(|run| {

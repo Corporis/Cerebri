@@ -7,8 +7,7 @@ notes. It reads the text in your images on your Mac, and lets an agent you
 choose describe images and find them again from a sentence.
 
 > Status: early. Saving images, links and text, reading text in images, and
-> search work on macOS. Agents, the link with Oculi and the desktop app do not
-> exist yet.
+> search work on macOS, and so do agents and the link with Oculi.
 
 ## Try it
 
@@ -25,8 +24,33 @@ Files go to `~/Pictures/Cerebri`, the database to
 `~/Library/Application Support/Cerebri`. Other apps connect with a token from
 Settings.
 
-## What is where
+## With an agent
 
+Settings › Your subscriptions. Nothing is sent anywhere until you turn something on.
+
+- **Codex** describes images by itself on a ChatGPT plan. Only what you save on
+  purpose is sent, unless you change that.
+- **Claude Code** and **Codex** can search and organize through a plugin: press
+  Connect and run the command it shows. In Claude Code,
+  `/loop 15m /cerebri:organize-captures` works through new captures on a Claude plan,
+  and `/cerebri:find-image the orange poster from last week` finds one.
+- An API key or a model on this Mac also works.
+
+Agents get text. They see an original only after you allow it, once. Folders can be
+kept from them, and Settings lists what they did.
+
+From a terminal, while Cerebri runs:
+
+```sh
+cerebri add screenshot.png https://example.com "a note"
+cerebri search '(海报 OR poster) color:orange from:2026-12-07'
+cerebri get <id>
+```
+
+The search field takes the same: words, `OR`, `-without`, brackets, `"a phrase"`,
+`kind:` `type:` `tag:` `app:` `color:` `from:` `to:`.
+
+## What is where
 
 | File | Holds |
 |---|---|

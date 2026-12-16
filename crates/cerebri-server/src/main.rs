@@ -1,19 +1,13 @@
-//! `cerebri`: the local service and its web interface.
-
-mod api;
-mod app;
-mod reply;
-#[cfg(test)]
-mod tests;
-mod ui;
+//! `cerebri`: runs the service, and talks to it from the command line.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use cerebri_core::Library;
-use cerebri_core::page::Fetcher;
+use cerebri_server::client::{self, OWN};
+use cerebri_server::{Options, PORT, Service, default_data, default_library, link_file, mcp};
 use clap::{Parser, Subcommand};
+use reqwest::Method;
 
 #[derive(Parser)]
 #[command(version, about = "Keeps captures, images, pages and notes, and finds them again.")]
@@ -25,7 +19,7 @@ struct Cli {
     #[arg(long, global = true, env = "CEREBRI_DATA")]
     data: Option<PathBuf>,
     /// The port of the service, on this machine only
-    #[arg(long, global = true, default_value_t = 4690, env = "CEREBRI_PORT")]
+    #[arg(long, global = true, default_value_t = PORT, env = "CEREBRI_PORT")]
     port: u16,
     #[command(subcommand)]
     command: Option<Command>,
@@ -37,67 +31,93 @@ enum Command {
     Serve,
     /// Open the running service in your browser, signed in
     Open,
+    /// Save files, addresses or texts
+    Add {
+        #[arg(required = true)]
+        what: Vec<String>,
+    },
+    /// Search, with the same language as the search field
+    Search {
+        query: String,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+        /// Everything, for scripts
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show one item as JSON
+    Get { id: String },
+    /// Show how far the work on an item you added is
+    Status { id: String },
+    /// Speak MCP on standard input and output, for agents
+    Mcp {
+        /// Who is asking: claude-code or codex
+        #[arg(long = "as", default_value = OWN, value_parser = ["claude-code", "codex", OWN])]
+        agent: String,
+    },
     /// Make the search index again from the database
     RebuildIndex,
 }
 
-fn folders(cli: &Cli) -> Result<(PathBuf, PathBuf), String> {
-    let home = std::env::home_dir().ok_or("no home folder")?;
-    let data = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/Cerebri")
-    } else {
-        home.join(".local/share/cerebri")
-    };
-    Ok((
-        cli.library.clone().unwrap_or_else(|| home.join("Pictures/Cerebri")),
-        cli.data.clone().unwrap_or(data),
-    ))
-}
-
 async fn run(cli: Cli) -> Result<(), String> {
-    let (root, data) = folders(&cli)?;
-    let text = |e: cerebri_core::Error| e.to_string();
+    let no_home = || "no home folder".to_owned();
+    let data = cli.data.or_else(default_data).ok_or_else(no_home)?;
+    let library = cli.library.or_else(default_library).ok_or_else(no_home)?;
+    let port = cli.port;
+    let service = |agent: &str| client::Service::new(&data, port, agent);
+    let show = |value: serde_json::Value| println!("{value:#}");
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
-            let port = cli.port;
-            // Take the port first: a second copy must not touch the first one's files.
-            let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
-                .await
-                .map_err(|e| format!("port {port}: {e}. Is Cerebri already running?"))?;
-            let library = Library::open(&root, &data, cerebri_ocr::system(), Fetcher::new())
-                .await
-                .map_err(text)?;
-            let library = Arc::new(library);
-            for _ in 0..2 {
-                tokio::spawn(library.clone().work());
-            }
-            let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-            let app = app::App::new(library.clone(), port).map_err(|e| e.to_string())?;
+            let command_line = std::env::current_exe().map_err(|e| e.to_string())?;
+            let service = Service::start(Options { library, data, port, command_line }).await?;
             println!("Cerebri is running. Open it with this link, which works once:");
-            println!("  {}", app.sign_in_link());
-            println!("Files: {}", library.root().display());
-            axum::serve(listener, app.router())
-                .with_graceful_shutdown(stop())
-                .await
-                .map_err(|e| e.to_string())
+            println!("  {}", service.app.sign_in_link());
+            println!("Files: {}", service.app.library.root().display());
+            service.run(async { drop(tokio::signal::ctrl_c().await) }).await
         }
         Command::Open => {
-            let link = std::fs::read_to_string(app::link_file(&data))
+            let link = std::fs::read_to_string(link_file(&data))
                 .map_err(|_| "Cerebri is not running. Start it with: cerebri")?;
             let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
             let status = std::process::Command::new(opener).arg(link.trim()).status();
             status.map_err(|e| e.to_string()).map(|_| ())
         }
+        Command::Add { what } => {
+            let service = service(OWN)?;
+            for thing in what {
+                let saved = service.add(&thing).await?;
+                println!("{}", saved["id"].as_str().unwrap_or_default());
+            }
+            Ok(())
+        }
+        Command::Search { query, limit, json } => {
+            let found = service(OWN)?.search(&query, limit).await?;
+            if json {
+                show(found)
+            } else {
+                client::print_results(&found)
+            }
+            Ok(())
+        }
+        Command::Get { id } => {
+            let service = service(OWN)?;
+            show(service.json(service.request(Method::GET, &format!("/items/{id}"))).await?);
+            Ok(())
+        }
+        Command::Status { id } => {
+            let service = service(OWN)?;
+            let path = format!("/items/{id}/status");
+            show(service.json(service.request(Method::GET, &path)).await?);
+            Ok(())
+        }
+        Command::Mcp { agent } => mcp::run(service(&agent)?).await.map_err(|e| e.to_string()),
         Command::RebuildIndex => {
-            let library = Library::open_index_only(&root, &data).await.map_err(text)?;
+            let text = |e: cerebri_core::Error| e.to_string();
+            let library = Library::open_index_only(&library, &data).await.map_err(text)?;
             println!("{} items", library.rebuild_index().await.map_err(text)?);
             Ok(())
         }
     }
-}
-
-async fn stop() {
-    tokio::signal::ctrl_c().await.ok();
 }
 
 #[tokio::main]

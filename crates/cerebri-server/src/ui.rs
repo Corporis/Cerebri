@@ -14,6 +14,7 @@ use cerebri_core::{Edit, Filter, Item, JobView, Kind, Scope, Shelf, Stage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::agents;
 use crate::api::read_form;
 use crate::app::App;
 use crate::reply::{Failure, Reply};
@@ -31,11 +32,13 @@ pub fn routes(app: App) -> Router<App> {
         .route("/items/{id}/reveal", post(reveal))
         .route("/items/{id}/stages/{stage}", post(retry).delete(cancel))
         .route("/days", get(days))
+        .route("/folders", get(folders))
         .route("/inbox", get(inbox))
         .route("/tags", get(tags).patch(rename_tag))
         .route("/tokens", get(tokens).post(create_token))
         .route("/tokens/{id}", delete(revoke_token))
         .route("/rebuild-index", post(rebuild))
+        .merge(agents::routes())
         .route_layer(middleware::from_fn_with_state(app, signed_in))
         .route("/session", post(sign_in))
         .fallback(async || Failure::not_found())
@@ -94,10 +97,13 @@ fn card(item: &Item, has_thumbnail: bool) -> Value {
         "height": item.height,
         "has_thumbnail": has_thumbnail,
         "trashed": item.trashed_at.is_some(),
+        "caption": item.ai_caption,
+        "title_by_ai": item.title.is_none() && item.page_title.is_none() && item.ai_title.is_some(),
+        "kept_out": item.kept_out,
     })
 }
 
-async fn card_of(app: &App, item: &Item) -> Value {
+pub async fn card_of(app: &App, item: &Item) -> Value {
     card(item, tokio::fs::try_exists(app.library.thumbnail(item)).await.unwrap_or(false))
 }
 
@@ -131,6 +137,7 @@ async fn find(State(app): State<App>, Query(f): Query<Finding>) -> Reply<Json<Va
         color: f.color,
         daily_only: f.daily,
         trashed: f.trashed,
+        ..Filter::default()
     };
     let page = app.library.find(&filter, f.offset, 60).await?;
     let mut items = Vec::new();
@@ -165,6 +172,26 @@ async fn read(State(app): State<App>, Path(id): Path<String>) -> Reply<Json<Valu
     value["text"] = json!(item.body.as_ref().or(item.page_text.as_ref()));
     value["lines"] = json!(app.library.lines(&item).await?);
     value["colors"] = json!(app.library.colors(&item).await?);
+    let described = app.library.described(&item).await?;
+    let mut related = Vec::new();
+    for relation in described.iter().flat_map(|d| &d.result.related) {
+        if let Ok(other) = app.library.item(&relation.item_id).await
+            && other.trashed_at.is_none()
+        {
+            let mut card = card_of(&app, &other).await;
+            card["reason"] = json!(relation.reason);
+            related.push(card);
+        }
+    }
+    for other in app.library.related(&item, 6).await? {
+        if related.iter().chain(&alike).all(|c| c["id"] != other.uid.as_str()) {
+            related.push(card_of(&app, &other).await);
+        }
+    }
+    related.truncate(8);
+    value["related"] = json!(related);
+    value["ai"] = json!(described);
+    value["private"] = json!(item.private);
     value["alike"] = json!(alike);
     value["stages"] = json!(app.library.jobs(&item).await?);
     value["bytes"] = json!(item.bytes);
@@ -253,6 +280,10 @@ async fn days(State(app): State<App>) -> Reply<Json<Value>> {
     Ok(Json(json!(app.library.days().await?)))
 }
 
+async fn folders(State(app): State<App>) -> Reply<Json<Value>> {
+    Ok(Json(json!(app.library.folders().await?)))
+}
+
 async fn inbox(State(app): State<App>) -> Reply<Json<Value>> {
     let mut out = Vec::new();
     for item in app.library.inbox().await? {
@@ -271,6 +302,7 @@ struct Today {
 
 async fn overview(State(app): State<App>, Query(q): Query<Today>) -> Reply<Json<Value>> {
     let mut value = json!(app.library.overview(&q.today).await?);
+    value["approvals"] = json!(app.library.open_approvals().await?.len());
     value["root"] = json!(app.library.root());
     value["version"] = json!(env!("CARGO_PKG_VERSION"));
     Ok(Json(value))

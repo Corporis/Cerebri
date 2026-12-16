@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Copy, Download, ExternalLink, RotateCw, ScanText, Trash2, X } from "lucide-react";
+import { ChevronLeft, Copy, Download, ExternalLink, EyeOff, RotateCw, ScanText, Trash2, X } from "lucide-react";
 import { useState } from "react";
 
-import { call, get, type Item, originalUrl, thumbnailUrl } from "./api";
+import { type Card, call, get, type Item, originalUrl, thumbnailUrl } from "./api";
 import { Button, clock, cx, dayName, Editable, Empty, IconButton, origin, size, useNotice } from "./parts";
-import { Reveal, Step, useRetry } from "./views";
+import { Described, DescribeButton } from "./agents";
+import { Reveal, Small, Step, useRetry } from "./views";
 
 /** The text lies over the image as real text, so it can be selected and copied. */
 function Picture({ item, boxes }: { item: Item; boxes: boolean }) {
@@ -16,7 +17,7 @@ function Picture({ item, boxes }: { item: Item; boxes: boolean }) {
       viewBox={`0 0 ${w} ${h}`}
       role="img"
       aria-label={item.title}
-      className="max-h-full max-w-full rounded-md border border-line"
+      className="max-h-full max-w-full"
       // Never larger than the image really is.
       style={{ width: w, height: "auto", aspectRatio: `${w} / ${h}` }}
     >
@@ -55,7 +56,7 @@ function Picture({ item, boxes }: { item: Item; boxes: boolean }) {
   );
 }
 
-function Part({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+export function Part({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="mb-4">
       <header className="mb-1 flex h-6 items-center justify-between text-note text-quiet">
@@ -64,6 +65,25 @@ function Part({ title, action, children }: { title: string; action?: React.React
       </header>
       {children}
     </section>
+  );
+}
+
+function Other({ card, note, open }: { card: Card; note?: string; open: (id: string) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => open(card.id)}
+      className="flex w-full items-center gap-2 rounded-sm p-1 text-left hover:bg-hover"
+    >
+      <Small card={card} />
+      <span className="min-w-0">
+        <span className="block truncate text-note">{card.title}</span>
+        <span className="line-clamp-2 text-small text-quiet">
+          {note && `${note} · `}
+          {dayName(card.captured_at.slice(0, 10))}
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -81,7 +101,7 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
   });
   const bad = (e: Error) => notice({ text: e.message, bad: true });
   const edit = useMutation({
-    mutationFn: (change: { title?: string; note?: string; tags?: string[] }) => call("PATCH", `/items/${id}`, change),
+    mutationFn: (change: { title?: string; note?: string; tags?: string[]; private?: boolean }) => call("PATCH", `/items/${id}`, change),
     onSettled: () => client.invalidateQueries(),
     onError: bad,
   });
@@ -150,6 +170,21 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
             <ExternalLink size={15} />
           </a>
         )}
+        <IconButton
+          label={
+            item.kept_out
+              ? item.private
+                ? "Kept from agents. Click to share"
+                : "Its folder is kept from agents"
+              : "Keep from agents"
+          }
+          on={item.kept_out}
+          disabled={item.kept_out && !item.private}
+          onClick={() => edit.mutate({ private: !item.private })}
+        >
+          <EyeOff size={15} />
+        </IconButton>
+        <DescribeButton item={item} />
         <IconButton label="Move to the Trash" onClick={() => remove.mutate()}>
           <Trash2 size={15} />
         </IconButton>
@@ -188,6 +223,8 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           <p className="mb-4 text-note text-quiet">
             {origin(item)}, {clock(item.captured_at)}
           </p>
+
+          <Described item={item} />
 
           <Part title="My notes">
             <Editable
@@ -265,20 +302,15 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           {!!item.alike.length && (
             <Part title="Looks the same">
               {item.alike.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => props.open(c.id)}
-                  className="flex w-full items-center gap-2 rounded-sm p-1 text-left hover:bg-hover"
-                >
-                  <img src={thumbnailUrl(c.id)} alt="" className="h-8 w-12 rounded-sm border border-line object-cover" />
-                  <span className="min-w-0">
-                    <span className="block truncate text-note">{c.title}</span>
-                    <span className="block text-small text-quiet">
-                      {c.identical ? "Identical" : "Very similar"} · {dayName(c.captured_at.slice(0, 10))}
-                    </span>
-                  </span>
-                </button>
+                <Other key={c.id} card={c} open={props.open} note={c.identical ? "Identical" : "Very similar"} />
+              ))}
+            </Part>
+          )}
+
+          {!!item.related.length && (
+            <Part title="Related">
+              {item.related.map((c) => (
+                <Other key={c.id} card={c} open={props.open} note={c.reason} />
               ))}
             </Part>
           )}

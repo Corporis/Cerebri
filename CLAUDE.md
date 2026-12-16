@@ -8,7 +8,9 @@ never copy its code, styles, icons, text or schema). Look follows the Figma file
 ## Layout
 - `crates/cerebri-core`: saving, files, jobs, search, access. No HTTP server.
 - `crates/cerebri-ocr`: Apple Vision. The only crate with `unsafe`.
+- `crates/cerebri-models`: Codex, Claude Code, APIs and local models behind one trait.
 - `crates/cerebri-server`: the `cerebri` program, `/api/v1` (public) and `/app` (own interface).
+- `plugin/skills`: what agents read; the program writes the plugin around it.
 - `web/`: the interface, built into the program from `web/dist`.
 - `spec/`: what it should do. Change it together with the code.
 

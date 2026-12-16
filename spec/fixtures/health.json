@@ -1,0 +1,8 @@
+{
+  "service": "cerebri",
+  "version": "0.1.0",
+  "api_versions": [
+    1
+  ],
+  "max_upload_bytes": 104857600
+}

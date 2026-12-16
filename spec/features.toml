@@ -1,0 +1,585 @@
+# Cerebri feature list. Compared with Karakeep after v0.36.0 @ 27bf814d, read for
+# behaviour only: its docs/, release-notes/ and lists of screens and commands.
+#
+# approach: rewrite  same need, our own implementation
+#           replace  same need, met a different way
+#           new      not in Karakeep, or central to Cerebri
+#           defer    not planned for a phase yet
+# phase:    B smallest loop | C agents | D Oculi link | E desktop app
+#           F reading and organising | G other platforms | - none
+# status:   todo | partial | done | deferred
+
+# --- Saving -----------------------------------------------------------------
+
+[[feature]]
+id = "SAVE-IMAGE-001"
+title = "Save an image by upload, drop or paste; the original bytes never change"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "SAVE-LINK-001"
+title = "Save a URL; the item exists at once and title, preview and text follow"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "SAVE-TEXT-001"
+title = "Save plain text, a quote or a code snippet"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "SAVE-PDF-001"
+title = "Save a PDF; its text is searchable"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "SAVE-ONCE-001"
+title = "Sending the same capture twice gives one item (idempotency key)"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "SAVE-DAILY-001"
+title = "Captures go into a real folder for the day they were taken, made on the first capture"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "SAVE-DUP-001"
+title = "Saving a URL that already exists offers the existing item"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "SAVE-INBOX-001"
+title = "Inbox shows each step apart: saved, archived, text read, organised; failures can be retried"
+approach = "new"
+phase = "B"
+status = "todo"
+
+# --- Text recognition -------------------------------------------------------
+
+[[feature]]
+id = "OCR-LOCAL-001"
+title = "Reads text in every image on this Mac with Apple Vision, Chinese and English together"
+approach = "replace"
+phase = "B"
+status = "todo"
+note = "Karakeep uses Tesseract, or a model. See spec/architecture.md, Text recognition."
+
+[[feature]]
+id = "OCR-BOXES-001"
+title = "Keeps the position of each line; text can be selected and copied on the image"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "OCR-ENGINE-001"
+title = "The engine sits behind an interface and can be replaced; results record engine and version"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "OCR-RERUN-001"
+title = "Read again, for one item or all, after a change of engine or language"
+approach = "new"
+phase = "C"
+status = "todo"
+
+# --- Search -----------------------------------------------------------------
+
+[[feature]]
+id = "FIND-TEXT-001"
+title = "Full-text search over titles, body, text in images, notes, tags, URL and file name; offline"
+approach = "replace"
+phase = "B"
+status = "todo"
+note = "SQLite FTS5 in the same process instead of a separate search server."
+
+[[feature]]
+id = "FIND-CJK-001"
+title = "Two-character Chinese words match"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "FIND-WHY-001"
+title = "Each result says where it matched"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "FIND-FILTER-001"
+title = "Filter by kind, date, source, folder and tag"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "FIND-SENTENCE-001"
+title = "Describe an image in a sentence; the conditions drawn from it are shown and can be changed"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "FIND-QUERY-001"
+title = "Typed filters with and, or, not and brackets"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "FIND-SEMANTIC-001"
+title = "Search by meaning with text embeddings made on this Mac, merged with full text"
+approach = "replace"
+phase = "C"
+status = "todo"
+
+# --- Indexing images (spec/indexing.md) --------------------------------------
+
+[[feature]]
+id = "INDEX-STAGES-001"
+title = "Each stage is a stored job that can be retried, cancelled and run again"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "INDEX-HASH-001"
+title = "SHA-256 and perceptual hash; exact and near-identical images are found"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "INDEX-COLOR-001"
+title = "Dominant colours are stored and can be searched"
+approach = "new"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "INDEX-INTENT-001"
+title = "Only captures saved on purpose go to a model by default; the rest are saved and read locally"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "INDEX-VISION-001"
+title = "A light vision model returns a structured result; empty when unknown"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "INDEX-TAGS-001"
+title = "Tags already used on similar items are offered to the model first"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "INDEX-RELATED-001"
+title = "Related items are found in the background"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "INDEX-IMAGE-EMBED-001"
+title = "Find similar looking images with image embeddings"
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "Only if the test set shows a gap."
+
+[[feature]]
+id = "INDEX-ANALYSERS-001"
+title = "Special analysers for papers, code, formulas and others"
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "Only if the test set shows a gap."
+
+# --- Agents -----------------------------------------------------------------
+
+[[feature]]
+id = "AGENT-DESCRIBE-001"
+title = "An agent describes an image and suggests tags; off by default, for selected images only"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-SUGGEST-001"
+title = "Agent output is a suggestion, stored apart; it never replaces what the user wrote"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-CHATGPT-001"
+title = "Use a ChatGPT plan through Sign in with ChatGPT"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-KEY-001"
+title = "Use an API key with OpenAI, Claude or a compatible address; key in Keychain; monthly limit"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-LOCAL-001"
+title = "Use a model running on this Mac"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-MCP-001"
+title = "MCP server: Codex, Claude Code and others search and read text"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-ORIGINAL-001"
+title = "An agent sees an original only after the user allows it, each time by default"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-KEEPOUT-001"
+title = "Folders kept from agents never appear in their results"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-LOG-001"
+title = "Every agent search and view is listed, on this Mac only"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-SUMMARY-001"
+title = "Summaries of articles, PDFs and notes"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "AGENT-WORK-001"
+title = "New captures wait in a queue that Codex or Claude Code works through in the background"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-WORK-002"
+title = "Background agents see images only after a separate permission, for new captures only"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-CODEX-ADAPTER-001"
+title = "CodexAppServerAdapter for batches, signed in with ChatGPT"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-CLAUDE-ADAPTER-001"
+title = "ClaudeCodeCliAdapter for batches, by API key; by subscription once Anthropic confirms"
+approach = "new"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "AGENT-PLUGIN-001"
+title = "Plugins for Claude Code and Codex with the MCP connection and shared skills"
+approach = "replace"
+phase = "C"
+status = "todo"
+
+# --- Clients ----------------------------------------------------------------
+
+[[feature]]
+id = "API-V1-001"
+title = "Versioned public HTTP API with scoped, revocable tokens"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "CLI-001"
+title = "Command line: add, search, get, status, export, mcp"
+approach = "rewrite"
+phase = "C"
+status = "todo"
+
+[[feature]]
+id = "OCULI-001"
+title = "Oculi sends finished captures by itself; on by default once connected"
+approach = "new"
+phase = "D"
+status = "todo"
+
+[[feature]]
+id = "OCULI-QUEUE-001"
+title = "Oculi queues captures while Cerebri is closed; filed on the day they were taken"
+approach = "new"
+phase = "D"
+status = "todo"
+
+[[feature]]
+id = "DESKTOP-MAC-001"
+title = "macOS app that contains and starts the local service"
+approach = "new"
+phase = "E"
+status = "todo"
+note = "Karakeep has no desktop app. Until phase E the interface opens in a browser."
+
+[[feature]]
+id = "EXT-001"
+title = "Browser extension: save the page as seen, including pages behind a login"
+approach = "rewrite"
+phase = "G"
+status = "todo"
+
+[[feature]]
+id = "PHONE-001"
+title = "Save from the phone's share sheet; read offline"
+approach = "rewrite"
+phase = "G"
+status = "todo"
+
+[[feature]]
+id = "DESKTOP-OTHER-001"
+title = "Windows and Linux; needs another text recognition engine"
+approach = "new"
+phase = "G"
+status = "todo"
+
+# --- Archiving and reading --------------------------------------------------
+
+[[feature]]
+id = "ARCHIVE-PAGE-001"
+title = "Keep readable text and a one-file snapshot of a page"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ARCHIVE-DYNAMIC-001"
+title = "Render script-heavy pages in a browser before archiving"
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "The extension (EXT-001) covers most of this without shipping a browser."
+
+[[feature]]
+id = "ARCHIVE-SINGLEFILE-001"
+title = "Accept a SingleFile HTML upload"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ARCHIVE-VIDEO-001"
+title = "Download the video of a saved page"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "ARCHIVE-BROKEN-001"
+title = "List links that failed, with retry"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "READ-VIEW-001"
+title = "Reader with text and snapshot views"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "READ-MARK-001"
+title = "Highlights in several colours with notes; found by surrounding text, so re-archiving keeps them"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "READ-PDF-001"
+title = "PDF reading and highlights"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+# --- Organising -------------------------------------------------------------
+
+[[feature]]
+id = "ORG-TAG-001"
+title = "Tags: add, remove, rename, merge"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+note = "Merging waits for phase F."
+
+[[feature]]
+id = "ORG-NOTE-001"
+title = "A note on any item"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "ORG-COLLECTION-001"
+title = "Collections; one item can be in several"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ORG-SMART-001"
+title = "Smart collections from a saved search"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ORG-ARCHIVE-001"
+title = "Hide an item from the library and keep it searchable"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ORG-BULK-001"
+title = "Select several items and act on them"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "ORG-TRASH-001"
+title = "Deleting moves to the Trash; undo restores"
+approach = "replace"
+phase = "B"
+status = "todo"
+
+[[feature]]
+id = "ORG-RULES-001"
+title = "If-then rules on saved items"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+# --- In, out and care -------------------------------------------------------
+
+[[feature]]
+id = "DATA-EXPORT-001"
+title = "Export everything: original files, and metadata as JSON and Markdown"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "DATA-IMPORT-001"
+title = "Import browser bookmarks (HTML) and a Karakeep export"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "DATA-BACKUP-001"
+title = "Backup that is checked by restoring it"
+approach = "rewrite"
+phase = "F"
+status = "todo"
+
+[[feature]]
+id = "DATA-REBUILD-001"
+title = "Rebuild the search index from the database"
+approach = "rewrite"
+phase = "B"
+status = "todo"
+
+# --- Looked at, not planned -------------------------------------------------
+
+[[feature]]
+id = "SERVER-USERS-001"
+title = "Several users, sign-up, SSO, e-mail, administration"
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "Cerebri serves one person."
+
+[[feature]]
+id = "SHARE-001"
+title = "Shared, public and collaborative lists"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "FEEDS-001"
+title = "Saving from RSS feeds, and publishing lists as RSS"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "WEBHOOK-001"
+title = "Webhooks on item events"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "STORE-S3-001"
+title = "Remote object storage for originals"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "STATS-001"
+title = "Usage statistics and a yearly recap"
+approach = "defer"
+phase = "-"
+status = "deferred"
+
+[[feature]]
+id = "I18N-001"
+title = "Interface in several languages"
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "English first. Strings live in one place from the start."

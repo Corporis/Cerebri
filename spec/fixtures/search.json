@@ -1,0 +1,23 @@
+{
+  "results": [
+    {
+      "id": "01JF7Q3M8ZK4T9V2W6X1Y5B0CD",
+      "kind": "image",
+      "captured_at": "2026-12-16T21:30:05+08:00",
+      "folder": "Daily captures/2026-12-16",
+      "tags": [
+        "rust"
+      ],
+      "matched_in": [
+        "text_in_image"
+      ],
+      "untrusted": {
+        "title": null,
+        "caption": null,
+        "snippet": "启动时间 6.0 ms",
+        "url": null
+      }
+    }
+  ],
+  "next_cursor": null
+}

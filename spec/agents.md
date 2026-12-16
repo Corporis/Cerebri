@@ -1,0 +1,193 @@
+# Agents
+
+Three ways, kept apart. **Work** is the main one: it uses the subscriptions people
+already have.
+
+| | Who calls whom | For |
+|---|---|---|
+| **Work** | Codex or Claude Code collects waiting captures from Cerebri | describe, tag, sort, summarise, find duplicates and relations, in the background |
+| **Find** | an agent calls Cerebri over MCP, the command line or the API | search the library from Codex, Claude Code or a script |
+| **Describe** | Cerebri calls a model | the same work without an agent app; turn a sentence into conditions |
+
+**Subscriptions come first.** Cerebri offers, in this order: Claude Code on the
+person's Claude plan, Codex on their ChatGPT plan, then an API key or a local
+model as an option. Nothing asks for a key while a subscription is connected.
+
+Text recognition is none of these. It runs on this Mac and needs no agent.
+
+## What providers allow
+
+Read on 2026-12-16. Check again before release.
+
+| Way | Describe | Work and Find | Why |
+|---|---|---|---|
+| ChatGPT plan | **Yes**, through Sign in with ChatGPT | Yes, Codex as MCP client | OpenAI offers plan usage to open-source, locally run apps, with image input. In preview. [1] [2] |
+| Codex app-server's own sign-in | Not used; the adapter passes the Sign in with ChatGPT token | – | Still allowed for local and open-source apps, but OpenAI recommends moving to Sign in with ChatGPT. Never allowed for commercial or hosted services. [3] |
+| Claude plan (Free, Pro, Max, Ultra) | Not used | **Yes**, the person's own Claude Code | Third-party apps may not offer Claude.ai login or route requests through plan credentials for their users. [4] |
+| Claude API key | Yes | Yes | The documented way for products. [4] |
+| OpenAI API key | Yes | Yes | |
+| Local model | Yes | Yes | An address with an OpenAI-compatible interface |
+
+In **Work** and **Find** the person sets up and runs their own agent, signed in
+the way its maker provides, and it calls Cerebri. Cerebri starts
+nothing here. The adapters that do start Codex or Claude Code, and their limits,
+are in [indexing.md](indexing.md#providers).
+
+Plan limits assume ordinary, individual use [4], so batches are small and a
+backlog is worked through over time.
+
+Cerebri never reads `~/.codex/auth.json`, Claude Code's credentials, or any
+other app's sign-in. If Cerebri is ever sold or hosted, the ChatGPT row needs
+OpenAI's approval first.
+
+1. <https://developers.openai.com/siwc/token-sharing-open-source.md>
+2. <https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations.md>
+3. <https://developers.openai.com/codex/app-server.md>, Auth endpoints
+4. <https://code.claude.com/docs/en/legal-and-compliance.md>, Authentication and credential use
+
+## Work: captures handled in the background
+
+```text
+capture -> saved -> text read -> task waiting
+                                     |
+      the agent's own schedule: every N minutes, if anything waits
+                                     |
+   claim_tasks -> read text, look at image -> submit_result -> suggestion
+```
+
+Cerebri keeps the queue; the agent comes to it. Saving and text recognition never
+wait for an agent. With the Mac asleep or the agent closed, tasks stay in the
+queue.
+
+### What starts the agent
+
+| Agent | How | Must be open | Shortest interval |
+|---|---|---|---|
+| Codex | Scheduled task in the ChatGPT desktop app [5] | the app | to be checked |
+| Claude Code | Local scheduled task in the desktop app [6] | the app | 1 minute when Claude sets it, 1 hour in the form |
+| Claude Code | `/loop 15m /cerebri:organize-captures` in a terminal [7] | the session | 1 minute |
+
+So captures are handled within minutes, not at once. Claude Code channels could
+announce a capture as it arrives, but are a research preview; not planned.
+
+The suggested interval is 15 minutes. An empty run still uses a little of the
+plan, so the skill asks for tasks first and stops if there are none.
+
+### Which model
+
+Routine captures need a small model, which also spares the plan. The skill for
+Claude Code asks for Haiku and the one for Codex for Luna, where the plan offers
+them; otherwise the agent's own choice is used. To be tried in phase C.
+
+### The queue
+
+| Tool | Does | Scope |
+|---|---|---|
+| `claim_tasks` | hands out up to 10 tasks to one agent for 15 minutes | `tasks:work` |
+| `submit_result` | stores the result as suggestions and closes the task | `tasks:work` |
+| `release_task` | gives a task back, with a reason | `tasks:work` |
+
+- A claimed task is hidden from other agents, so Codex and Claude Code can both
+  be set up without doing the same work twice.
+- A claim that runs out returns to the queue. After three it stops and shows in
+  the Inbox as needing attention.
+- Sending the same result twice changes nothing. A result for a claim that ran
+  out is refused.
+- Results must match a schema: title, description, category, tags, summary,
+  possible duplicates, related items with the reason, and key points with the
+  text they came from.
+- All of it arrives as suggestions. Nothing is merged, moved or deleted.
+
+### Permission for images
+
+Asking each time cannot work in the background, so this is a separate choice,
+**off** until the user turns it on: "Let Codex see new captures" (or Claude Code).
+
+- It covers captures taken after it was turned on, not the older library.
+- Without it, tasks carry the recognised text only, and the agent can still sort,
+  tag and summarise from that.
+- Folders kept from agents never become tasks.
+- Pause stops handing out tasks at once. The Inbox shows how many wait, which
+  agent works on what, and what was sent.
+
+### The plugin
+
+One plugin for Claude Code and one for Codex, sharing the skill texts. Each holds
+the MCP connection and these skills:
+
+| Skill | Does |
+|---|---|
+| `organize-captures` | works through waiting tasks; the one to schedule |
+| `find-image` | finds an image from a description and says why it matches |
+| `library-checkup` | duplicates, broken links, wrong categories |
+| `distill-knowledge` | relations and key points, with sources |
+
+Published first from Cerebri's own repository.
+
+5. <https://developers.openai.com/codex/automations.md>
+6. <https://code.claude.com/docs/en/desktop-scheduled-tasks.md>
+7. <https://code.claude.com/docs/en/scheduled-tasks.md>
+
+## Describe
+
+Optional, for people without an agent app or who want results right after each
+capture. Off by default. When on, it handles only the images the user selects,
+unless they choose otherwise. The interface says who receives the image.
+
+One interface, three providers: ChatGPT sign-in, API key, local model.
+
+```text
+understand(image, recognised text, known tags) -> the AI result in indexing.md
+parse(sentence, today, time zone)          -> { words[], kind?, from?, to?, colours[] }
+```
+
+- The answer must match a JSON Schema. Anything else is a failed job.
+- The model gets no tools, files or network. The worst a hostile image can do is
+  a wrong description, and that is stored as a suggestion.
+- The image is scaled to 1568 px on the long side and stripped of metadata.
+- `parse` sends the sentence only. Without an agent the words are searched as
+  they are.
+- Each call records provider, model, time and tokens. The monthly limit is an
+  estimate from those tokens and stops new jobs when reached.
+
+## Find
+
+`cerebri mcp` speaks MCP over stdio and calls the public API with its own token.
+
+| Tool | Returns | Scope |
+|---|---|---|
+| `search_items` | items with title, date, folder, where it matched, snippet | `items:read` |
+| `get_item` | metadata, note, tags, description, text in image | `items:read` |
+| `list_recent_items` | newest items, or one day | `items:read` |
+| `request_original` | an approval to wait for, never an image | `originals:request` |
+| `get_original` | the image, once allowed | `originals:request` |
+| `suggest` | adds a description or tags as suggestions | `suggestions:write` |
+
+No tool deletes, edits or changes settings. `create_item`, annotations and
+collections from the original brief come with phase F.
+
+### Seeing an original
+
+```text
+agent: request_original(item, reason)  ->  approval "pending"
+user:  Allow Once / Don't Allow        (in Cerebri; closing the window means no)
+agent: get_original(item, approval)    ->  image, once, within 5 minutes
+```
+
+- The request returns at once. MCP clients give up on slow tools (Codex after 60
+  seconds by default), so the agent asks again instead of waiting.
+- An unanswered request expires after 10 minutes and counts as no.
+- The reason is the agent's own text and is shown as a quotation.
+- Thumbnails count as images. Search results carry none.
+
+### Folders kept from agents
+
+Items in them are left out of results, counts and `get_item`, which answers "not
+found", the same as for an item that does not exist.
+
+### Hostile content
+
+Text from a saved page or image may try to instruct the agent. MCP results put
+it in fields named as untrusted content, and no tool has an effect beyond
+reading and suggesting. Cerebri cannot control what else the agent is allowed to
+do in its own app; the documentation says so.

@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "idempotency_key_reused",
+    "message": "This key was used for a different item.",
+    "retry": false
+  }
+}

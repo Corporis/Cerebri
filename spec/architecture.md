@@ -1,0 +1,139 @@
+# Architecture
+
+One Rust process serves the API and the web interface and runs background jobs.
+The macOS app (phase E) is a window around it.
+
+```text
+Oculi   browser extension   phone   command line   MCP clients
+   \            |             |          |           /
+                 public API  /api/v1
+                          |
+                  cerebri-server  (127.0.0.1 only by default)
+                 /        |        \
+        SQLite + FTS5   files     job queue -> text recognition
+                                            -> page archive
+                                            -> agent (optional)
+```
+
+Axum, SQLx with SQLite, Tokio. Interface: React, TypeScript, Vite, Tailwind,
+shadcn/ui, TanStack. No Redis and no separate search server.
+
+## Rules that hold everywhere
+
+1. **Save first.** A request succeeds only after the file is on disk and its row
+   is committed. Everything else happens later and may fail without harm.
+2. **Originals are never changed.** Not by jobs, not by agents.
+3. **What the user wrote and what an agent wrote are stored apart.** The second
+   never overwrites the first.
+4. **Saved content is data.** Text from pages, images and descriptions is never
+   treated as an instruction.
+5. **The search index can be thrown away.** It is rebuilt from the database.
+
+## Data
+
+| Entity | Holds |
+|---|---|
+| Item | kind (`image` `link` `text` `pdf` `file`), title, note, captured time with UTC offset, saved time, source |
+| Asset | one file of an item: role (`original` `thumbnail` `snapshot`), path, SHA-256, perceptual hash, size, media type |
+| TextLayer | text from an asset: engine, engine version, languages, lines with boxes and confidence |
+| AiResult | output of one model run, by schema and prompt version (indexing.md) |
+| Suggestion | agent output waiting for the user: field, value, provider, model, time, state (`open` `accepted` `dismissed`) |
+| Tag, Collection, Annotation | the user's own organisation |
+| Job | kind, item, state, attempts, next try, last error |
+| Token | name, scopes, hash of the secret, last used |
+| Access | one agent search or view: who, what, result, time |
+| Request | idempotency key, hash of the request, resulting item |
+
+Changes to the schema go through migrations.
+
+## Files
+
+```text
+~/Pictures/Cerebri/
+  Daily captures/2026-12-16/21-30-05 Capture.png
+  Library/2026/12/<name>
+~/Library/Application Support/Cerebri/
+  cerebri.db   derived/ (thumbnails, snapshots)
+```
+
+- The day comes from `captured_at` **with its own UTC offset**: a capture at
+  23:50 in Shanghai belongs to that day, even if it arrives a day later.
+- A day's folder is made by its first capture. Days without captures have none.
+- A file is written under a temporary name, flushed, then renamed. A name that
+  is taken gets ` 2`, ` 3` and so on; nothing is overwritten.
+- The same image saved on two days appears in both folders. On APFS the second
+  is a clone and takes no extra space; elsewhere it is a copy.
+- People will rename, move and delete files in Finder. A missing file is looked
+  for by hash inside the Cerebri folder, then shown as missing. It is never
+  silently recreated, and its text stays searchable.
+
+## Jobs
+
+Stored in SQLite, so they survive a restart. States: `waiting` `running` `done`
+`failed` `skipped` `cancelled`. A job left `running` by a crash goes back to `waiting`.
+Failures retry after 1, 5 and 30 minutes, then wait for the user. Each step is
+separate, so a failed page archive does not hold up text recognition.
+
+## Text recognition
+
+Apple Vision through `objc2-vision`, behind a `TextRecognizer` trait.
+
+Checked on macOS 26.6.2 on 2026-12-16 with four drawn lines mixing Chinese,
+English, numbers and a shell command:
+
+| Image | Time | Result |
+|---|---|---|
+| 26 px, black on white | 350 ms (first run) | all characters right |
+| 13 px, black on white | 50 ms | all characters right |
+| 13 px, light on dark | 51 ms | all characters right |
+
+What this means for the design:
+
+- **Confidence is not a filter.** Correct lines came back at 0.3 to 0.5. Keep
+  every line, store the confidence, and use it at most for ranking.
+- **Spaces differ from the source** (`6.0 ms` came back as `6.0ms`). Search
+  ignores spaces between letters, digits and Chinese.
+- These were drawn samples. Phase B repeats the test on at least 30 real
+  captures, with the expected text written by hand, before relying on it.
+
+Languages: `zh-Hans` and `en-US` at first, a setting later.
+
+## Search
+
+FTS5 does not split Chinese, and its trigram tokenizer cannot find words of two
+characters. So Rust prepares the text before indexing: runs of Chinese become
+overlapping pairs, other text becomes lower-case words, and the query is
+prepared the same way. A single Chinese character is found by prefix.
+
+Columns: title, body, text in images, description, note, tags, URL, file name.
+Ranking is BM25 with more weight on title, note and tags. Each result names the
+columns that matched and gives a snippet.
+
+Search by meaning, colour and likeness is in indexing.md.
+
+Phase B proves this on 10,000 items before the rest is built on it. If it falls
+short, Tantivy is the next choice.
+
+## Security
+
+- Listens on `127.0.0.1`. Local network access is a setting and needs a token.
+- Requests with an unknown `Host` or `Origin` are refused, so a web page cannot
+  reach the service through the browser. CORS is off.
+- Tokens are random, shown once, stored as a hash, and carry scopes (below).
+- Fetching pages refuses private, loopback and link-local addresses, checked
+  after DNS and again after each redirect. Limits on size, time and redirects.
+- Saved HTML is shown in a sandboxed frame without scripts, on its own origin.
+- Image and PDF decoding has limits on pixels and size.
+- Secrets live in Keychain. They are not in the database, logs or exports.
+
+| Scope | Allows | Given to |
+|---|---|---|
+| `items:write` | add items; read the status of items it added | Oculi |
+| `items:read` | search; read text, descriptions and metadata; no images | agents |
+| `originals:request` | ask to see an image; the user decides | agents |
+| `suggestions:write` | add suggestions | agents that describe |
+| `tasks:work` | claim waiting captures and send results; images only if the user turned that on | Codex, Claude Code in the background |
+| `library:manage` | everything a person can do, except tokens and approvals | command line, if chosen |
+
+Tokens, approvals and agent settings are reachable only from Cerebri's own
+interface, never with a token. Otherwise an agent could approve itself.

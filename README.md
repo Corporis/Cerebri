@@ -1,20 +1,30 @@
-# Cerebri
+<p align="center"><img src="web/public/logo.png" width="112" alt=""></p>
+<h1 align="center">Cerebri</h1>
+<p align="center"><b>Oculi captures. Cerebri remembers.</b></p>
 
-**Oculi captures. Cerebri remembers.**
+Cerebri keeps your screenshots, images, web pages, PDFs and notes on your Mac,
+reads the text in them, and finds them again.
 
-Cerebri is a local-first place for screenshots, images, web pages, PDFs and
-notes. It reads the text in your images on your Mac, and lets an agent you
-choose describe images and find them again from a sentence.
+![The library: captures, pages and a note in a grid](docs/library.png)
 
-> Status: early, macOS only. Saving, reading, highlighting, organizing and search
-> work, and so do agents and the link with Oculi.
+- **Searches inside images.** Text is read on your Mac, Chinese included.
+- **Keeps the whole page.** Readable text, and one file that looks like the original.
+- **Files captures by day** into ordinary folders you can open in Finder.
+- **Highlights, tags, collections, archive**, and everything exports again.
+- **Works with an agent you choose.** Codex, Claude Code, an API key or a local
+  model can describe images and find them from a sentence. Off until you turn it on.
 
-## Try it
+> Early, and macOS only for now. There is no download yet: build it as below.
 
-Needs macOS, Rust and Node.
+## Install
+
+Needs macOS, [Rust](https://rustup.rs), Node.js and the Xcode command line tools.
 
 ```sh
-scripts/bundle.sh                 # makes build/Cerebri.app; drag it to Applications
+git clone https://github.com/Corporis/Cerebri.git
+cd Cerebri
+scripts/bundle.sh                 # makes build/Cerebri.app
+open build/Cerebri.app            # or drag it to Applications first
 ```
 
 Closing the window leaves Cerebri in the menu bar, so that captures still arrive.
@@ -27,9 +37,22 @@ cargo build --release
 ./target/release/cerebri open     # in a second terminal: opens it signed in
 ```
 
+The commands below are written `cerebri`; that is `./target/release/cerebri`, or
+`Cerebri.app/Contents/MacOS/cerebri` in the app.
+
 Files go to `~/Pictures/Cerebri`, the database to
-`~/Library/Application Support/Cerebri`. Other apps connect with a token from
-Settings.
+`~/Library/Application Support/Cerebri`.
+
+## Captures from Oculi
+
+[Oculi](https://github.com/Corporis/Oculi) takes the screenshots. To have them
+saved here by themselves:
+
+1. In Cerebri, open **Settings**, create a token and press **Copy Connection**.
+2. In Oculi's menu, choose **Cerebri › Connect from Clipboard**.
+
+While Cerebri is closed, captures wait in Oculi and arrive once it is open. Any
+other app can do the same through the [public API](spec/api-v1.yaml).
 
 ## Reading and organizing
 

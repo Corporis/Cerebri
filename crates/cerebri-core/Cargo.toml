@@ -6,6 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+base64 = "0.22"
+ego-tree = "0.11.1"
 encoding_rs = "0.8"
 getrandom.workspace = true
 image.workspace = true

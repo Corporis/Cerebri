@@ -81,7 +81,8 @@ pub struct NewMetadata {
 pub enum Shelf {
     /// `Daily captures/<day>`: everything that arrives through the public API.
     Daily,
-    /// `Library/<year>/<month>`: what the user adds in Cerebri by hand.
+    /// `Library/<year>/<month>`: what the user adds in Cerebri by hand, and
+    /// everything that is not an image.
     Library,
 }
 
@@ -123,9 +124,16 @@ pub struct Item {
     pub page_site: Option<String>,
     pub page_text: Option<String>,
     pub image_text: Option<String>,
+    pub doc_title: Option<String>,
+    pub pages: Option<i64>,
+    pub doc_text: Option<String>,
+    pub snapshot_at: Option<String>,
+    /// Highlighted words and the notes on them.
+    pub marked: Option<String>,
     pub ai_title: Option<String>,
     pub ai_caption: Option<String>,
     pub ai_words: Option<String>,
+    pub archived: bool,
     /// The user marked this item itself as private.
     pub private: bool,
     /// Kept from agents and models, by its own mark or by its folder.
@@ -141,6 +149,7 @@ pub struct Edit {
     pub note: Option<String>,
     pub tags: Option<Vec<String>>,
     pub private: Option<bool>,
+    pub archived: Option<bool>,
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -172,6 +181,11 @@ impl Item {
         self.tag_list.iter().flat_map(|t| t.split('\u{1f}')).map(str::to_owned).collect()
     }
 
+    /// What there is to read, apart from words in an image.
+    pub fn reading(&self) -> Option<&String> {
+        self.body.as_ref().or(self.page_text.as_ref()).or(self.doc_text.as_ref())
+    }
+
     pub fn folder(&self) -> Option<&str> {
         self.path.as_deref().and_then(|p| Path::new(p).parent()).and_then(Path::to_str)
     }
@@ -191,10 +205,11 @@ impl Item {
             line.chars().take(80).collect::<String>()
         };
         let time = || format!("Capture {}", self.captured_at.get(11..16).unwrap_or(""));
-        let given = self.title.as_ref().or(self.page_title.as_ref()).or(self.ai_title.as_ref());
+        let given = [&self.title, &self.page_title, &self.doc_title, &self.ai_title];
+        let given = given.into_iter().flatten().next();
         given.cloned().unwrap_or_else(|| match self.kind {
             Kind::Image if self.is_daily_capture() => time(),
-            Kind::Image => self
+            Kind::Image | Kind::Pdf | Kind::File => self
                 .file_name()
                 .and_then(|n| Path::new(n).file_stem())
                 .map_or_else(time, |n| n.to_string_lossy().into_owned()),
@@ -206,7 +221,7 @@ impl Item {
 
 const DAILY: &str = "Daily captures/";
 
-fn check(new: &mut NewItem, has_file: bool) -> Result<()> {
+fn check(new: &mut NewItem, media_type: Option<&str>) -> Result<()> {
     let wrong = |text: &str| Err(Error::Invalid(text.to_owned()));
     let long =
         |text: &Option<String>, max: usize| text.as_ref().is_some_and(|t| t.chars().count() > max);
@@ -234,7 +249,17 @@ fn check(new: &mut NewItem, has_file: bool) -> Result<()> {
     }
     new.metadata.tags = clean_tags(&new.metadata.tags)?;
     match new.kind {
-        Kind::Image if !has_file => return wrong("an image needs a file"),
+        Kind::Image | Kind::Pdf | Kind::File => {
+            let Some(given) = media_type else { return wrong("this kind needs a file") };
+            let fits = match new.kind {
+                Kind::Image => given.starts_with("image/"),
+                Kind::Pdf => given == "application/pdf",
+                _ => true,
+            };
+            if !fits {
+                return Err(Error::Unsupported);
+            }
+        }
         Kind::Link => {
             let url = new.source.url.as_deref().and_then(|u| Url::parse(u.trim()).ok());
             match url {
@@ -247,13 +272,14 @@ fn check(new: &mut NewItem, has_file: bool) -> Result<()> {
         Kind::Text if new.text.as_deref().is_none_or(|t| t.trim().is_empty()) => {
             return wrong("a text item needs text");
         }
-        // Phase F.
-        Kind::Pdf | Kind::File => return Err(Error::Unsupported),
-        _ => {}
+        Kind::Text => {}
     }
-    if has_file && new.kind != Kind::Image {
-        return wrong("only an image has a file");
-    }
+    match (new.kind, media_type) {
+        (Kind::Text, Some(_)) => wrong("a text item has no file"),
+        // The page itself, as one HTML file.
+        (Kind::Link, Some(given)) if given != "text/html" => Err(Error::Unsupported),
+        _ => Ok(()),
+    }?;
     Ok(())
 }
 
@@ -311,10 +337,10 @@ impl Library {
         &self,
         token: Option<i64>,
         mut new: NewItem,
-        file: Option<Upload>,
+        mut file: Option<Upload>,
         shelf: Shelf,
     ) -> Result<Saved> {
-        check(&mut new, file.is_some())?;
+        check(&mut new, file.as_ref().map(|f| f.media_type))?;
         if let (Some(sent), Some(file)) = (&new.sha256, &file)
             && *sent != file.sha256
         {
@@ -383,7 +409,7 @@ impl Library {
             .execute(&mut *db)
             .await?;
         }
-        let stages = Stage::for_kind(new.kind);
+        let stages = Stage::for_kind(new.kind, file.is_some());
         for stage in stages {
             sqlx::query("INSERT INTO jobs (item_id, stage, updated_ms) VALUES (?, ?, ?)")
                 .bind(row)
@@ -396,11 +422,20 @@ impl Library {
         // The file goes in last, so that a failure above leaves nothing behind.
         let mut placed = None;
         let stored: Result<Item> = async {
+            if let Some(file) = file.take_if(|_| new.kind == Kind::Link) {
+                self.keep_snapshot(&mut db, row, &uid, &std::fs::read(file.path())?, true).await?;
+            }
             if let Some(file) = file {
+                let shelf = if new.kind == Kind::Image { shelf } else { Shelf::Library };
                 let (folder, name) = shelve(shelf, at, file.name.as_deref())?;
                 let (sha256, bytes, media_type) =
                     (file.sha256.clone(), file.bytes as i64, file.media_type);
-                let path = file.place(&self.root, &folder, &name)?;
+                let extension =
+                    match (new.kind, file.name.as_deref().and_then(files::safe_extension)) {
+                        (Kind::File, Some(own)) => own,
+                        _ => picture::extension(file.media_type).to_owned(),
+                    };
+                let path = file.place(&self.root, &folder, &name, &extension)?;
                 placed = Some(path.clone());
                 sqlx::query(
                     "INSERT INTO originals (item_id, path, sha256, bytes, media_type)
@@ -439,6 +474,22 @@ impl Library {
 
     pub async fn item(&self, uid: &str) -> Result<Item> {
         load(&mut *self.pool.acquire().await?, uid).await
+    }
+
+    /// What this client saved before with this key.
+    pub async fn saved_with(&self, token: i64, key: &str) -> Result<Option<Item>> {
+        let uid: Option<String> = sqlx::query_scalar(
+            "SELECT i.uid FROM requests r JOIN items i ON i.id = r.item_id
+             WHERE r.token_id = ? AND r.key = ?",
+        )
+        .bind(token)
+        .bind(key)
+        .fetch_optional(&self.pool)
+        .await?;
+        match uid {
+            Some(uid) => Ok(Some(self.item(&uid).await?)),
+            None => Ok(None),
+        }
     }
 
     /// Whether this client added the item.
@@ -541,6 +592,13 @@ impl Library {
         if let Some(private) = edit.private {
             sqlx::query("UPDATE items SET private = ? WHERE id = ?")
                 .bind(private)
+                .bind(item.row)
+                .execute(&mut *db)
+                .await?;
+        }
+        if let Some(archived) = edit.archived {
+            sqlx::query("UPDATE items SET archived = ? WHERE id = ?")
+                .bind(archived)
                 .bind(item.row)
                 .execute(&mut *db)
                 .await?;
@@ -665,33 +723,72 @@ impl Library {
         .await?)
     }
 
-    pub async fn rename_tag(&self, from: &str, to: &str) -> Result<()> {
+    /// Into a name that is taken only with `merge`: the two become one.
+    pub async fn rename_tag(&self, from: &str, to: &str, merge: bool) -> Result<()> {
         let to = clean_tags(&[to.to_owned()])?.remove(0);
         let mut db = self.write().await?;
-        let taken: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM tags WHERE name = ? AND name <> ? COLLATE NOCASE")
-                .bind(&to)
-                .bind(from)
-                .fetch_optional(&mut *db)
-                .await?;
-        if taken.is_some() {
-            return Err(Error::Conflict("There is already a tag with this name.".into()));
-        }
-        let id: Option<i64> =
-            sqlx::query_scalar("UPDATE tags SET name = ? WHERE name = ? RETURNING id")
-                .bind(&to)
-                .bind(from)
-                .fetch_optional(&mut *db)
-                .await?;
-        let id = id.ok_or(Error::NotFound)?;
+        let id_of = |name: String| {
+            sqlx::query_scalar::<_, i64>("SELECT id FROM tags WHERE name = ?").bind(name)
+        };
+        let old = id_of(from.to_owned()).fetch_optional(&mut *db).await?.ok_or(Error::NotFound)?;
+        let taken = id_of(to.clone()).fetch_optional(&mut *db).await?.filter(|id| *id != old);
+        let kept = match taken {
+            Some(_) if !merge => {
+                return Err(Error::Refused("tag_exists", "There is already a tag with this name."));
+            }
+            Some(other) => {
+                sqlx::query("UPDATE OR IGNORE item_tags SET tag_id = ? WHERE tag_id = ?")
+                    .bind(other)
+                    .bind(old)
+                    .execute(&mut *db)
+                    .await?;
+                sqlx::query("DELETE FROM tags WHERE id = ?").bind(old).execute(&mut *db).await?;
+                other
+            }
+            None => {
+                sqlx::query("UPDATE tags SET name = ? WHERE id = ?")
+                    .bind(&to)
+                    .bind(old)
+                    .execute(&mut *db)
+                    .await?;
+                old
+            }
+        };
         let items: Vec<i64> = sqlx::query_scalar("SELECT item_id FROM item_tags WHERE tag_id = ?")
-            .bind(id)
+            .bind(kept)
             .fetch_all(&mut *db)
             .await?;
         for item in items {
             reindex(&mut db, item).await?;
         }
         Ok(db.commit().await?)
+    }
+
+    /// Apps that items came from, the most used first.
+    pub async fn clients(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT client FROM items WHERE trashed_at IS NULL GROUP BY client ORDER BY count(*) DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// A link with the same address, if there is one.
+    pub async fn saved_before(&self, address: &str) -> Result<Option<Item>> {
+        let Some(wanted) = same_address(address) else { return Ok(None) };
+        let host = Url::parse(address).ok().and_then(|u| u.host_str().map(str::to_owned));
+        let near: Vec<(String, String)> = sqlx::query_as(
+            "SELECT uid, url FROM items WHERE kind = 'link' AND trashed_at IS NULL
+             AND instr(url, ?) > 0 ORDER BY id DESC",
+        )
+        .bind(host.unwrap_or_default().trim_start_matches("www."))
+        .fetch_all(&self.pool)
+        .await?;
+        let found = near.into_iter().find(|(_, url)| same_address(url).as_ref() == Some(&wanted));
+        match found {
+            Some((uid, _)) => Ok(Some(self.item(&uid).await?)),
+            None => Ok(None),
+        }
     }
 
     /// `today` is the user's date; the server does not guess the time zone.
@@ -717,6 +814,30 @@ impl Library {
         .fetch_one(&self.pool)
         .await?)
     }
+}
+
+/// What two addresses of one page have in common: no tracking, no scheme, no
+/// place in the page.
+pub(crate) fn same_address(address: &str) -> Option<String> {
+    let mut url = Url::parse(address.trim()).ok()?;
+    // Some sites keep the page itself after the #.
+    if !url.fragment().is_some_and(|f| f.starts_with(['/', '!'])) {
+        url.set_fragment(None);
+    }
+    let kept: Vec<(String, String)> = url
+        .query_pairs()
+        .filter(|(k, _)| {
+            !k.starts_with("utm_")
+                && !matches!(&**k, "fbclid" | "gclid" | "mc_cid" | "mc_eid" | "igshid")
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    url.set_query(None);
+    if !kept.is_empty() {
+        url.query_pairs_mut().extend_pairs(kept);
+    }
+    let rest = url.as_str().split_once("://")?.1;
+    Some(rest.trim_start_matches("www.").trim_end_matches('/').to_owned())
 }
 
 /// The kind to send for a file, judged by its name. Its content decides later.

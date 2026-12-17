@@ -1,12 +1,14 @@
-//! Apple Vision. The only unsafe code in Cerebri.
+//! Apple Vision.
 
-use cerebri_core::ocr::{Line, TextRecognizer};
+use cerebri_core::ocr::{Line, Pdf, Reader};
 use objc2::rc::autoreleasepool;
 use objc2::{AnyThread, ClassType};
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSProcessInfo, NSString};
 use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
 };
+
+use crate::pages;
 
 const LANGUAGES: [&str; 2] = ["zh-Hans", "en-US"];
 
@@ -22,7 +24,7 @@ impl Vision {
     }
 }
 
-impl TextRecognizer for Vision {
+impl Reader for Vision {
     fn engine(&self) -> &str {
         "apple-vision"
     }
@@ -69,5 +71,17 @@ impl TextRecognizer for Vision {
             }
             Ok(lines)
         })
+    }
+
+    fn convert(&self, image: &[u8]) -> Result<Vec<u8>, String> {
+        autoreleasepool(|_| pages::convert(image))
+    }
+
+    fn pdf(&self, pdf: &[u8]) -> Result<Pdf, String> {
+        autoreleasepool(|_| pages::read(pdf))
+    }
+
+    fn pdf_page(&self, pdf: &[u8], page: usize, width: u32) -> Result<Vec<u8>, String> {
+        autoreleasepool(|_| pages::draw(pdf, page, width))
     }
 }

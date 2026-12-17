@@ -59,7 +59,7 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 export const PLACES: Record<Place, string> = {
   title: "Title",
-  note: "Note",
+  note: "Note or highlight",
   tags: "Tags",
   body: "Text",
   text_in_image: "Text in image",
@@ -162,14 +162,22 @@ export function origin(card: Card): string {
   const when = dayName(card.captured_at.slice(0, 10));
   if (card.kind === "link") return `${card.site ?? "Link"} · ${when}`;
   if (card.kind === "text") return `Note · ${when}`;
+  if (card.kind === "pdf") return `PDF${card.pages ? `, ${card.pages} ${card.pages === 1 ? "page" : "pages"}` : ""} · ${when}`;
+  if (card.kind === "file") return `File · ${when}`;
   const client = card.client.charAt(0).toUpperCase() + card.client.slice(1);
   return card.daily ? `${client} capture · ${when}` : `Image · ${when}`;
+}
+
+interface Action {
+  label: string;
+  run: () => void;
 }
 
 interface Notice {
   text: string;
   bad?: boolean;
-  action?: { label: string; run: () => void };
+  action?: Action;
+  second?: Action;
 }
 
 const Notices = createContext<(notice: Notice) => void>(() => {});
@@ -190,17 +198,21 @@ export function NoticeHost({ children }: { children: ReactNode }) {
         {notice && (
           <div className="pointer-events-auto flex max-w-[80vw] items-center gap-3 rounded-lg border border-line bg-card px-3 py-2 shadow-lg">
             <span className={cx(notice.bad && "text-bad")}>{notice.text}</span>
-            {notice.action && (
-              <button
-                type="button"
-                className="font-medium text-accent"
-                onClick={() => {
-                  notice.action?.run();
-                  setNotice(null);
-                }}
-              >
-                {notice.action.label}
-              </button>
+            {[notice.action, notice.second].map(
+              (action) =>
+                action && (
+                  <button
+                    key={action.label}
+                    type="button"
+                    className="shrink-0 font-medium text-accent"
+                    onClick={() => {
+                      action.run();
+                      setNotice(null);
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                ),
             )}
           </div>
         )}

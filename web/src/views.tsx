@@ -16,9 +16,10 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Card, call, get, localDay, type Overview, type Stage, type State, thumbnailUrl, type Token } from "./api";
 import { Masonry, Tile } from "./grid";
 import { AgentSection } from "./agents";
+import { TagSection, TransferSection } from "./organize";
 import { Button, clock, cx, dayName, Empty, Group, IconButton, Marked, origin, PLACES, Setting, useNotice } from "./parts";
 
-export type Filters = { kind?: string; from?: string; tag?: string; client?: string; color?: string };
+export type Filters = { kind?: string; from?: string; tag?: string; client?: string; folder?: string; color?: string };
 
 type Found = { items: Card[]; next: number | null };
 
@@ -55,12 +56,14 @@ export function More({ query }: { query: ReturnType<typeof useItems> }) {
   return <div ref={end} className="h-px" />;
 }
 
-export function LibraryView({ open }: { open: (id: string) => void }) {
-  const query = useItems({});
-  if (query.isSuccess && !query.cards.length)
-    return (
+export function LibraryView({ open, archived }: { open: (id: string) => void; archived: boolean }) {
+  const query = useItems({ archived: String(archived) });
+  if (query.isSuccess && !query.isPlaceholderData && !query.cards.length)
+    return archived ? (
+      <Empty title="Nothing is archived">Archived items leave the library view. A search still finds them.</Empty>
+    ) : (
       <Empty title="Nothing here yet">
-        Drop an image, paste an address or press + to save the first one. Captures from connected apps arrive here by
+        Drop a file, paste an address or press + to save the first one. Captures from connected apps arrive here by
         themselves.
       </Empty>
     );
@@ -165,6 +168,27 @@ export function DailyView({ day, setDay, open }: { day?: string; setDay: (d?: st
   );
 }
 
+/** Gives up a step that has not started. */
+export function CancelStep({ id, stage }: { id: string; stage: Stage }) {
+  const client = useQueryClient();
+  const notice = useNotice();
+  if (stage.state !== "waiting") return null;
+  return (
+    <IconButton
+      label={`Do not do this step: ${STEPS[stage.stage]}`}
+      className="size-4!"
+      onClick={() =>
+        call("DELETE", `/items/${id}/stages/${stage.stage}`).then(
+          () => client.invalidateQueries(),
+          (e: Error) => notice({ text: e.message, bad: true }),
+        )
+      }
+    >
+      <X size={11} />
+    </IconButton>
+  );
+}
+
 export function Reveal({ id, label }: { id: string; label: string }) {
   const notice = useNotice();
   return (
@@ -200,7 +224,9 @@ const KINDS = [
   [undefined, "All"],
   ["link", "Web"],
   ["image", "Images"],
+  ["pdf", "PDF"],
   ["text", "Notes"],
+  ["file", "Files"],
 ] as const;
 
 const SINCE = { "Any time": 0, "Last 7 days": 7, "Last 3 months": 92, "Last year": 366 };
@@ -227,10 +253,22 @@ export function SearchView(props: {
   filters: Filters;
   setFilters: (f: Filters) => void;
   open: (id: string) => void;
+  collect: (query: string) => void;
 }) {
   const { q, filters, setFilters } = props;
   const query = useItems({ q, ...filters });
   const tags = useQuery({ queryKey: ["tags"], queryFn: () => get<{ name: string; count: number }[]>("/tags") });
+  const clients = useQuery({ queryKey: ["clients"], queryFn: () => get<string[]>("/clients") });
+  const folders = useQuery({ queryKey: ["folders"], queryFn: () => get<string[]>("/folders") });
+  // A smart collection is words, so only what can be said in words goes in.
+  const quoted = (v: string) => (/\s/.test(v) ? `"${v}"` : v);
+  const asQuery = [
+    q && Object.values(filters).some(Boolean) ? `(${q})` : q,
+    ...(["kind", "tag", "from", "color"] as const).map((k) => filters[k] && `${k}:${quoted(filters[k])}`),
+    filters.client && `app:${quoted(filters.client)}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const set = (change: Filters) => setFilters({ ...filters, ...change });
   const since = Object.entries(SINCE).map(([name, days]): [string, string] => [
     days ? localDay(new Date(Date.now() - days * 86_400_000)) : "",
@@ -264,6 +302,22 @@ export function SearchView(props: {
             set={(v) => set({ tag: v || undefined })}
           />
         )}
+        {(clients.data?.length ?? 0) > 1 && (
+          <Choice
+            label="Saved by"
+            value={filters.client ?? ""}
+            options={[["", "Any source"], ...clients.data!.map((c): [string, string] => [c, c.charAt(0).toUpperCase() + c.slice(1)])]}
+            set={(v) => set({ client: v || undefined })}
+          />
+        )}
+        {(folders.data?.length ?? 0) > 1 && (
+          <Choice
+            label="Folder"
+            value={filters.folder ?? ""}
+            options={[["", "Any folder"], ...folders.data!.map((f): [string, string] => [f, f])]}
+            set={(v) => set({ folder: v || undefined })}
+          />
+        )}
         {filters.color && (
           <button
             type="button"
@@ -274,6 +328,12 @@ export function SearchView(props: {
             <span className="size-3 rounded-full border border-line" style={{ background: filters.color }} />
             {filters.color}
             <X size={12} />
+          </button>
+        )}
+        <span className="flex-1" />
+        {asQuery && !filters.folder && (
+          <button type="button" className="h-6 px-1 text-note text-accent" onClick={() => props.collect(asQuery)}>
+            Save as Collection…
           </button>
         )}
       </div>
@@ -313,6 +373,7 @@ export function SearchView(props: {
 
 const STEPS: Record<Stage["stage"], string> = {
   page: "Page",
+  snapshot: "Snapshot",
   text: "Text",
   thumbnail: "Preview",
   properties: "Colors",
@@ -377,7 +438,19 @@ export function InboxView({ open }: { open: (id: string) => void }) {
     <div className="p-3.5">
       {[...groups].map(([name, cards]) => (
         <section key={name} className="mb-5">
-          <h2 className="mb-1 text-note font-medium text-quiet">{name}</h2>
+          <header className="mb-1 flex h-6 items-center justify-between text-note text-quiet">
+            <h2 className="font-medium">{name}</h2>
+            {name === "Needs attention" && cards.length > 1 && (
+              <button
+                type="button"
+                className="text-accent"
+                disabled={retry.isPending}
+                onClick={() => cards.forEach((card) => retry.mutate(card))}
+              >
+                Try All Again
+              </button>
+            )}
+          </header>
           <ul>
             {cards.map((card) => {
               const problem = card.stages?.find((s) => s.error && s.state !== "skipped");
@@ -554,6 +627,8 @@ export function SettingsView({ overview }: { overview?: Overview }) {
           </form>
         )}
       </Group>
+      <TagSection />
+      <TransferSection />
       <Group title="Storage" note="Your originals are ordinary files. Nothing in this folder is changed after it is saved.">
         <Setting name="Files">
           <code className="truncate font-mono text-note">{overview?.root}</code>

@@ -6,10 +6,23 @@ use std::io::{BufRead, Cursor, Seek};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use serde::Serialize;
 
+pub const HEIC: &str = "image/heic";
+
 const THUMBNAIL: u32 = 720;
 
 /// The type by content, never by file name.
 pub fn media_type(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"%PDF-") {
+        return Some("application/pdf");
+    }
+    if head.get(4..8) == Some(b"ftyp") {
+        let heic = [b"heic", b"heix", b"heim", b"heis", b"hevc", b"mif1", b"msf1"];
+        return heic.iter().any(|b| head.get(8..12) == Some(&b[..])).then_some(HEIC);
+    }
+    let start = String::from_utf8_lossy(head).trim_start().to_ascii_lowercase();
+    if start.starts_with("<!doctype html") || start.starts_with("<html") {
+        return Some("text/html");
+    }
     match image::guess_format(head).ok()? {
         ImageFormat::Png => Some("image/png"),
         ImageFormat::Jpeg => Some("image/jpeg"),
@@ -26,7 +39,11 @@ pub fn extension(media_type: &str) -> &'static str {
         "image/webp" => "webp",
         "image/gif" => "gif",
         "image/tiff" => "tiff",
-        _ => "png",
+        "image/png" => "png",
+        HEIC => "heic",
+        "application/pdf" => "pdf",
+        "text/html" => "html",
+        _ => "bin",
     }
 }
 
@@ -223,6 +240,6 @@ mod tests {
         let (bytes, kind) = thumbnail(&scene(3000, 2000)).unwrap();
         assert_eq!((kind, media_type(&bytes)), ("image/jpeg", Some("image/jpeg")));
         assert_eq!(decode(Cursor::new(bytes)).unwrap().width(), THUMBNAIL);
-        assert_eq!(media_type(b"%PDF-1.7"), None);
+        assert_eq!(media_type(b"MZ nothing known"), None);
     }
 }

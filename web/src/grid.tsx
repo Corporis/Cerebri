@@ -1,23 +1,38 @@
-import { Globe, ScanText, Type } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { Check, File, FileText, Globe, ScanText, Type } from "lucide-react";
+import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 import { type Card, thumbnailUrl } from "./api";
 import { clock, cx, origin } from "./parts";
 
-const ICONS = { image: ScanText, link: Globe, text: Type };
+const ICONS = { image: ScanText, link: Globe, text: Type, pdf: FileText, file: File };
+
+/** Items picked to act on together. */
+export const Picked = createContext<{ ids: Set<string>; toggle: (id: string) => void; clear: () => void }>({
+  ids: new Set(),
+  toggle: () => {},
+  clear: () => {},
+});
+export const useSelection = () => useContext(Picked);
 
 export function Tile({ card, open, even }: { card: Card; open: (id: string) => void; even?: boolean }) {
   const Icon = ICONS[card.kind];
   const ratio = card.width && card.height ? card.width / card.height : 1.6;
   const bare = card.kind === "image" && !card.own_title && !even;
+  const { ids, toggle } = useSelection();
+  const picked = ids.has(card.id);
   return (
+    <div className="group relative">
     <button
       type="button"
-      onClick={() => open(card.id)}
+      // While some are picked, a click picks more.
+      onClick={(e) => (ids.size || e.metaKey ? toggle(card.id) : open(card.id))}
       aria-label={card.title}
-      className="block w-full overflow-hidden rounded-md border border-line bg-card text-left hover:border-accent-fill"
+      className={cx(
+        "block w-full overflow-hidden rounded-md border bg-card text-left hover:border-accent-fill",
+        picked ? "border-accent-fill outline-1 outline-accent-fill" : "border-line",
+      )}
     >
-      {card.kind !== "text" && (card.has_thumbnail || card.kind === "image") && (
+      {(card.has_thumbnail || card.kind === "image") && (
         <div
           className="w-full bg-field"
           // Very tall pages would push everything else away.
@@ -39,7 +54,7 @@ export function Tile({ card, open, even }: { card: Card; open: (id: string) => v
         ) : (
           !bare && <p className="line-clamp-2 break-words font-medium">{card.title}</p>
         )}
-        {card.kind === "link" && card.excerpt && (
+        {(card.kind === "link" || card.kind === "file") && card.excerpt && (
           <p className="mt-0.5 line-clamp-3 break-words text-note text-quiet">{card.excerpt}</p>
         )}
         <p className={cx("flex items-center gap-1 text-small text-quiet", !bare && "mt-1")}>
@@ -48,6 +63,23 @@ export function Tile({ card, open, even }: { card: Card; open: (id: string) => v
         </p>
       </div>
     </button>
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={picked}
+      aria-label={`Select ${card.title}`}
+      onClick={() => toggle(card.id)}
+      className={cx(
+        "absolute top-2 right-2 grid size-5 place-items-center rounded-full border shadow-sm",
+        picked
+          ? "border-accent-fill bg-accent-fill text-white"
+          : "border-line bg-card text-transparent opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+        !!ids.size && "opacity-100",
+      )}
+    >
+      <Check size={12} />
+    </button>
+    </div>
   );
 }
 
@@ -68,7 +100,7 @@ export function Masonry({ cards, open }: { cards: Card[]; open: (id: string) => 
     for (const card of cards) {
       const shortest = columns.reduce((a, b) => (b.height < a.height - 1 ? b : a));
       const ratio = card.width && card.height ? Math.max(card.width / card.height, 0.5) : 1.6;
-      const picture = card.kind === "image" || (card.kind === "link" && card.has_thumbnail);
+      const picture = card.kind === "image" || card.has_thumbnail;
       shortest.cards.push(card);
       shortest.height += (picture ? column / ratio : 0) + (card.kind === "image" ? 42 : 110);
     }

@@ -13,6 +13,8 @@
   overnight with `/loop`.
 - **Sign in with ChatGPT is a preview.** If it changes, API keys and local models
   still work.
+- **SingleFile and Karakeep.** The upload has not been tried with the real extension,
+  nor the import with a real Karakeep export.
 - **Real captures.** Text recognition has been tried on drawn samples only.
 - **Port.** 4690 is a placeholder.
 - **Pages behind a proxy.** Fetching ignores the system proxy for safety, so a site

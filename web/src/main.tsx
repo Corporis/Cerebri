@@ -1,19 +1,36 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Image, Inbox, LayoutGrid, PanelLeft, Plus, Search, Settings2, Trash2, X } from "lucide-react";
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import {
+  Archive,
+  CalendarDays,
+  File,
+  FolderClosed,
+  FolderSearch,
+  Highlighter,
+  Inbox,
+  LayoutGrid,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings2,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import "./style.css";
 import { type Adding, add, call, fromText, get, localDay, type Overview, Refused } from "./api";
 import { ApprovalDialog, SentenceButton } from "./agents";
 import { Detail } from "./detail";
+import { Picked } from "./grid";
+import { BulkBar, CollectionDialog, CollectionView, HighlightsView, useCollections } from "./organize";
 import { Button, busy, Empty, IconButton, NoticeHost, size, useNotice } from "./parts";
 import { DailyView, type Filters, InboxView, LibraryView, Row, SearchView, SettingsView, TrashView } from "./views";
 
-type View = "library" | "inbox" | "daily" | "trash" | "settings";
-const VIEWS: View[] = ["library", "inbox", "daily", "trash", "settings"];
+const VIEWS = ["library", "inbox", "daily", "highlights", "archive", "collection", "trash", "settings"] as const;
+type View = (typeof VIEWS)[number];
 
-/** The address holds the place: #/daily/2026-12-16 or #/library?item=… */
+/** The address holds the place: #/daily/2026-12-16, #/collection/4f… or #/library?item=…&mark=… */
 function readPlace() {
   const [path = "", query = ""] = location.hash.replace(/^#\/?/, "").split("?");
   const [view, day] = path.split("/");
@@ -21,6 +38,7 @@ function readPlace() {
     view: VIEWS.find((v) => v === view) ?? "library",
     day: day || undefined,
     item: new URLSearchParams(query).get("item") ?? undefined,
+    mark: new URLSearchParams(query).get("mark") ?? undefined,
   };
 }
 
@@ -31,8 +49,8 @@ function usePlace() {
     addEventListener("hashchange", update);
     return () => removeEventListener("hashchange", update);
   }, []);
-  const go = useCallback((view: View, day?: string, item?: string) => {
-    location.hash = `/${view}${day ? `/${day}` : ""}${item ? `?item=${item}` : ""}`;
+  const go = useCallback((view: View, day?: string, item?: string, mark?: string) => {
+    location.hash = `/${view}${day ? `/${day}` : ""}${item ? `?item=${item}` : ""}${mark ? `&mark=${mark}` : ""}`;
   }, []);
   return { ...place, go };
 }
@@ -70,12 +88,11 @@ function AddDialog({ close, send }: { close: () => void; send: (things: Adding[]
         />
         <div className="mt-3 flex items-center gap-2">
           <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-md bg-field px-2.5 focus-within:outline-2">
-            <Image size={13} />
-            Choose Images
+            <File size={13} />
+            Choose Files
             <input
               type="file"
               multiple
-              accept="image/png,image/jpeg,image/webp,image/gif,image/tiff"
               className="sr-only"
               onChange={(e) => {
                 send([...(e.target.files ?? [])].map((file) => ({ file })));
@@ -95,7 +112,7 @@ function AddDialog({ close, send }: { close: () => void; send: (things: Adding[]
 }
 
 function App() {
-  const { view, day, item, go } = usePlace();
+  const { view, day, item, mark, go } = usePlace();
   const client = useQueryClient();
   const notice = useNotice();
   const [q, setQ] = useState("");
@@ -103,6 +120,22 @@ function App() {
   const [sidebar, setSidebar] = useState(true);
   const [adding, setAdding] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const [collecting, setCollecting] = useState<{ query?: string } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const collections = useCollections();
+  const selection = useMemo(
+    () => ({
+      ids: picked,
+      toggle: (id: string) =>
+        setPicked((old) => {
+          const next = new Set(old);
+          if (!next.delete(id)) next.add(id);
+          return next;
+        }),
+      clear: () => setPicked(new Set()),
+    }),
+    [picked],
+  );
   const field = useRef<HTMLInputElement>(null);
   const words = useDeferredValue(q.trim());
   const searching = !!words || Object.values(filters).some(Boolean);
@@ -117,7 +150,7 @@ function App() {
   const pulse = o && `${o.items}-${o.in_progress}-${o.needs_attention}-${o.for_agents}-${o.trashed}`;
   useEffect(() => {
     if (!pulse) return;
-    for (const key of ["items", "days", "inbox", "tags"]) client.invalidateQueries({ queryKey: [key] });
+    for (const key of ["items", "days", "inbox", "tags", "collections"]) client.invalidateQueries({ queryKey: [key] });
   }, [pulse, client]);
 
   const send = useCallback(
@@ -129,6 +162,21 @@ function App() {
           await add(thing);
           saved += 1;
         } catch (e) {
+          if (e instanceof Refused && e.code === "already_saved" && things.length === 1) {
+            const before = e.item;
+            return notice({
+              text: "This address is already in your library.",
+              action: { label: "Open", run: () => go("library", undefined, before) },
+              second: {
+                label: "Save Again",
+                run: () =>
+                  void add(thing, true).then(
+                    () => client.invalidateQueries(),
+                    (e: Error) => notice({ text: e.message, bad: true }),
+                  ),
+              },
+            });
+          }
           problem = e instanceof Error ? e.message : "Something went wrong.";
         }
       }
@@ -136,13 +184,13 @@ function App() {
       if (problem) notice({ text: saved ? `${saved} saved. Not the rest: ${problem}` : problem, bad: true });
       else if (saved) notice({ text: saved === 1 ? "Saved" : `${saved} items saved` });
     },
-    [client, notice],
+    [client, notice, go],
   );
 
   useEffect(() => {
     const typing = (e: Event) => e.target instanceof HTMLElement && !!e.target.closest("input, textarea, dialog");
     const take = (data: DataTransfer | null): Adding[] => {
-      const files = [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      const files = [...(data?.files ?? [])];
       if (files.length) return files.map((file) => ({ file }));
       const text = fromText(data?.getData("text/uri-list") || data?.getData("text/plain") || "");
       return text ? [text] : [];
@@ -155,7 +203,10 @@ function App() {
         e.preventDefault();
         field.current?.focus();
         field.current?.select();
-      } else if (e.key === "Escape" && !typing(e) && item) go(view, day);
+      } else if (e.key === "Escape" && !typing(e)) {
+        if (item) go(view, day);
+        else selection.clear();
+      }
     };
     const over = (e: DragEvent) => {
       e.preventDefault();
@@ -169,19 +220,21 @@ function App() {
       setDropping(false);
       const things = take(e.dataTransfer);
       if (things.length) send(things);
-      else notice({ text: "Only images, addresses and text can be saved for now.", bad: true });
+      else notice({ text: "There is nothing in this to save.", bad: true });
     };
     const all = [["paste", paste], ["keydown", key], ["dragover", over], ["dragleave", leave], ["drop", drop]] as const;
     for (const [name, run] of all) addEventListener(name, run as EventListener);
     return () => {
       for (const [name, run] of all) removeEventListener(name, run as EventListener);
     };
-  }, [send, go, notice, item, view, day]);
+  }, [send, go, notice, item, view, day, selection]);
+  // A selection that is out of sight would be a trap.
+  useEffect(() => setPicked(new Set()), [view, day, words, filters]);
 
-  const show = (next: View) => {
+  const show = (next: View, id?: string) => {
     setQ("");
     setFilters({});
-    go(next);
+    go(next, id);
   };
   const open = (id: string) => go(view, day, id);
 
@@ -197,6 +250,7 @@ function App() {
     <Detail
       key={item}
       id={item}
+      mark={mark}
       close={() => go(view, day)}
       open={open}
       findColor={(color) => {
@@ -206,20 +260,25 @@ function App() {
       }}
     />
   ) : searching && view !== "settings" ? (
-    <SearchView q={words} filters={filters} setFilters={setFilters} open={open} />
+    <SearchView q={words} filters={filters} setFilters={setFilters} open={open} collect={(query) => setCollecting({ query })} />
   ) : view === "inbox" ? (
     <InboxView open={open} />
   ) : view === "daily" ? (
     <DailyView day={day} setDay={(d) => go("daily", d)} open={open} />
+  ) : view === "highlights" ? (
+    <HighlightsView open={(id, mark) => go(view, day, id, mark)} />
+  ) : view === "collection" && day ? (
+    <CollectionView key={day} id={day} open={open} gone={() => go("library")} />
   ) : view === "trash" ? (
     <TrashView />
   ) : view === "settings" ? (
     <SettingsView overview={o} />
   ) : (
-    <LibraryView open={open} />
+    <LibraryView key={view} open={open} archived={view === "archive"} />
   );
 
   return (
+    <Picked value={selection}>
     <div className="grid h-full grid-cols-[auto_1fr] grid-rows-[36px_1fr_24px]">
       <header
         data-tauri-drag-region
@@ -259,7 +318,7 @@ function App() {
             <kbd className="font-sans text-small text-quiet">⌘K</kbd>
           )}
         </div>
-        <IconButton label="Add an image, address or text" onClick={() => setAdding(true)}>
+        <IconButton label="Add a file, address or text" onClick={() => setAdding(true)}>
           <Plus size={16} />
         </IconButton>
       </header>
@@ -279,10 +338,34 @@ function App() {
         <Row icon={<CalendarDays size={15} />} count={o?.captures_today} on={view === "daily"} onClick={() => show("daily")}>
           Daily captures
         </Row>
+        <Row icon={<Highlighter size={15} />} on={view === "highlights"} onClick={() => show("highlights")}>
+          Highlights
+        </Row>
+        <Row icon={<Archive size={15} />} on={view === "archive"} onClick={() => show("archive")}>
+          Archive
+        </Row>
         <Row icon={<Trash2 size={15} />} count={o?.trashed} on={view === "trash"} onClick={() => show("trash")}>
           Trash
         </Row>
-        <span className="flex-1" />
+        <header className="mt-4 flex h-6 shrink-0 items-center justify-between pl-2 text-note text-quiet">
+          <h2>Collections</h2>
+          <IconButton label="New collection" onClick={() => setCollecting({})}>
+            <Plus size={14} />
+          </IconButton>
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {collections.data?.map((c) => (
+            <Row
+              key={c.id}
+              icon={c.query ? <FolderSearch size={15} /> : <FolderClosed size={15} />}
+              count={c.count ?? undefined}
+              on={view === "collection" && day === c.id}
+              onClick={() => show("collection", c.id)}
+            >
+              {c.name}
+            </Row>
+          ))}
+        </div>
         <Row icon={<Settings2 size={15} />} on={view === "settings"} onClick={() => show("settings")}>
           Settings
         </Row>
@@ -308,7 +391,12 @@ function App() {
       )}
       {!!o?.approvals && <ApprovalDialog />}
       {adding && <AddDialog close={() => setAdding(false)} send={send} />}
+      {collecting && (
+        <CollectionDialog query={collecting.query} close={() => setCollecting(null)} made={(id) => show("collection", id)} />
+      )}
+      {!item && <BulkBar view={view} collection={view === "collection" ? day : undefined} />}
     </div>
+    </Picked>
   );
 }
 

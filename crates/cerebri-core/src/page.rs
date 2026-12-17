@@ -11,7 +11,7 @@ use url::{Host, Url};
 
 const MAX_PAGE: usize = 10 << 20;
 const MAX_IMAGE: usize = 20 << 20;
-const MAX_TEXT: usize = 1_000_000;
+pub(crate) const MAX_TEXT: usize = 1_000_000;
 
 #[derive(Debug, PartialEq)]
 pub enum Failure {
@@ -159,26 +159,42 @@ impl Fetcher {
         Ok((response, body))
     }
 
-    pub async fn page(&self, url: &Url) -> Result<Page, Failure> {
+    /// The body as text, with its type and where it was found in the end.
+    async fn text(&self, url: &Url) -> Result<(Url, String, String), Failure> {
         let (response, body) = self.get(url, MAX_PAGE).await?;
-        let header = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("text/html")
-            .to_ascii_lowercase();
-        let source = decode(&body, &header);
-        if header.starts_with("text/plain") {
+        let kind = content_type(&response).unwrap_or("text/html".into());
+        let source = decode(&body, &kind);
+        Ok((response.url().clone(), kind, source))
+    }
+
+    pub async fn page(&self, url: &Url) -> Result<Page, Failure> {
+        let (url, kind, source) = self.text(url).await?;
+        if kind.starts_with("text/plain") {
             return Ok(Page {
-                final_url: response.url().to_string(),
+                final_url: url.to_string(),
                 text: cut(source, MAX_TEXT),
                 ..Page::default()
             });
         }
-        if !header.contains("html") {
+        if !kind.contains("html") {
             return Err(Failure::Never("This is not a web page.".into()));
         }
-        Ok(read(&source, response.url()))
+        Ok(read(&source, &url))
+    }
+
+    pub(crate) async fn html(&self, url: &Url) -> Result<(Url, String), Failure> {
+        let (url, kind, source) = self.text(url).await?;
+        if !kind.contains("html") {
+            return Err(Failure::Never("This is not a web page.".into()));
+        }
+        Ok((url, source))
+    }
+
+    pub(crate) async fn file(&self, url: &Url, limit: usize) -> Result<(String, Vec<u8>), Failure> {
+        let (response, body) = self.get(url, limit).await?;
+        let kind = content_type(&response).unwrap_or_default();
+        let guessed = crate::picture::media_type(&body).map(str::to_owned);
+        Ok((if kind.is_empty() { guessed.unwrap_or_default() } else { kind }, body))
     }
 
     pub async fn image(&self, url: &Url) -> Result<Vec<u8>, Failure> {
@@ -190,6 +206,10 @@ impl Default for Fetcher {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn content_type(response: &Response) -> Option<String> {
+    Some(response.headers().get("content-type")?.to_str().ok()?.to_ascii_lowercase())
 }
 
 fn explain(error: reqwest::Error) -> Failure {
@@ -220,7 +240,7 @@ fn decode(body: &[u8], header: &str) -> String {
     encoding.decode(body).0.into_owned()
 }
 
-fn cut(mut text: String, limit: usize) -> String {
+pub(crate) fn cut(mut text: String, limit: usize) -> String {
     if text.len() > limit {
         text.truncate(text.floor_char_boundary(limit));
     }

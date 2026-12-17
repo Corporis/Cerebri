@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cerebri_core::page::Fetcher;
 use cerebri_core::{Library, Scope};
 use reqwest::multipart::{Form, Part};
-use reqwest::{Client, Response, StatusCode};
+use reqwest::{Client, Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -330,7 +330,7 @@ async fn bad_requests_save_nothing() {
         (with("/sha256", json!("0".repeat(64))), Some(MIXED), 400),
         (with("/kind", json!("link")), None, 400),
         (with("/kind", json!("text")), None, 400),
-        (with("/kind", json!("pdf")), None, 415),
+        (with("/kind", json!("pdf")), None, 400),
         (good.clone(), None, 400),
         (good.clone(), Some(b"%PDF-1.7 not an image".as_slice()), 415),
     ] {
@@ -431,7 +431,7 @@ async fn the_users_words_stay_and_are_found() {
     let tagged = body(service.get(&token, "/search?tag=RUST").await).await;
     assert_eq!(tagged["results"].as_array().unwrap().len(), 1);
 
-    service.library.rename_tag("rust", "Systems").await.unwrap();
+    service.library.rename_tag("rust", "Systems", false).await.unwrap();
     let found = body(service.get(&token, "/search?q=systems").await).await;
     assert_eq!(found["results"].as_array().unwrap().len(), 1);
 }
@@ -487,13 +487,7 @@ impl Service {
     }
 
     /// As the signed-in user.
-    async fn own(
-        &self,
-        cookie: &str,
-        method: reqwest::Method,
-        path: &str,
-        body: Value,
-    ) -> Response {
+    async fn own(&self, cookie: &str, method: Method, path: &str, body: Value) -> Response {
         let url = format!("{}/app{path}", self.base);
         self.http.request(method, url).header("cookie", cookie).json(&body).send().await.unwrap()
     }
@@ -571,11 +565,11 @@ async fn an_agent_works_through_the_queue_without_touching_what_the_user_wrote()
 
     let cookie = service.cookie().await;
     let accept = json!({ "title": false, "tags": ["poster"] });
-    service.own(&cookie, reqwest::Method::POST, &format!("{path}/suggestions"), accept).await;
+    service.own(&cookie, Method::POST, &format!("{path}/suggestions"), accept).await;
     let refuse = json!({ "title": true, "tags": [] });
     let dismiss = format!("{path}/suggestions/dismiss");
-    service.own(&cookie, reqwest::Method::POST, &dismiss, refuse).await;
-    let item = service.own(&cookie, reqwest::Method::GET, &path, json!({})).await;
+    service.own(&cookie, Method::POST, &dismiss, refuse).await;
+    let item = service.own(&cookie, Method::GET, &path, json!({})).await;
     let item = body(item).await;
     assert_eq!(item["tags"], json!(["mine", "poster"]));
     assert_eq!(item["ai"]["suggestions"], json!({ "title": null, "tags": ["color"] }));
@@ -602,10 +596,10 @@ async fn an_original_is_seen_once_and_only_after_the_user_agrees() {
     assert_eq!(early["error"]["code"], "approval_pending");
 
     let cookie = service.cookie().await;
-    let open = service.own(&cookie, reqwest::Method::GET, "/approvals", json!({})).await;
+    let open = service.own(&cookie, Method::GET, "/approvals", json!({})).await;
     assert_eq!(body(open).await[0]["reason"], "To compare the colours");
     let answer = format!("/approvals/{}", asked["id"].as_str().unwrap());
-    let yes = service.own(&cookie, reqwest::Method::POST, &answer, json!({ "allow": true })).await;
+    let yes = service.own(&cookie, Method::POST, &answer, json!({ "allow": true })).await;
     assert_eq!(yes.status(), StatusCode::NO_CONTENT);
     let stranger = service.token(&AGENT).await;
     assert_eq!(service.get(&stranger, &original).await.status(), StatusCode::NOT_FOUND);
@@ -618,12 +612,11 @@ async fn an_original_is_seen_once_and_only_after_the_user_agrees() {
 
     let no = body(service.post(&agent, &path, json!({ "reason": "Again" })).await).await;
     let answer = format!("/approvals/{}", no["id"].as_str().unwrap());
-    service.own(&cookie, reqwest::Method::POST, &answer, json!({ "allow": false })).await;
+    service.own(&cookie, Method::POST, &answer, json!({ "allow": false })).await;
     let original = format!("/original-requests/{}/original", no["id"].as_str().unwrap());
     assert_eq!(service.get(&agent, &original).await.status(), StatusCode::CONFLICT);
 
-    let log =
-        body(service.own(&cookie, reqwest::Method::GET, "/agents/log", json!({})).await).await;
+    let log = body(service.own(&cookie, Method::GET, "/agents/log", json!({})).await).await;
     let actions: Vec<&str> =
         log.as_array().unwrap().iter().map(|l| l["action"].as_str().unwrap()).collect();
     assert_eq!(actions, ["ask for original", "see original", "ask for original"]);
@@ -646,7 +639,7 @@ async fn a_folder_kept_from_agents_does_not_exist_for_them() {
 
     let cookie = service.cookie().await;
     let hide = json!({ "path": "Daily captures/2026-12-16", "private": true });
-    service.own(&cookie, reqwest::Method::PUT, "/private-folders", hide).await;
+    service.own(&cookie, Method::PUT, "/private-folders", hide).await;
 
     let found = body(service.get(&agent, "/search?q=启动").await).await;
     assert_eq!(found["results"].as_array().unwrap().len(), 1);
@@ -665,7 +658,7 @@ async fn a_folder_kept_from_agents_does_not_exist_for_them() {
     assert_eq!((work["tasks"].as_array().unwrap().len(), &work["waiting"]), (1, &json!(0)));
     assert!(!work.to_string().contains("passport"), "known tags give nothing away");
     // The user still finds it.
-    let own = service.own(&cookie, reqwest::Method::GET, "/items?q=启动", json!({})).await;
+    let own = service.own(&cookie, Method::GET, "/items?q=启动", json!({})).await;
     assert_eq!(body(own).await["items"].as_array().unwrap().len(), 2);
 }
 
@@ -719,4 +712,316 @@ async fn a_connected_model_describes_what_was_chosen_until_the_limit() {
     assert_eq!(service.library.usage().await.unwrap().calls, 2);
     let query = service.library.parse_sentence("橙色海报", "2026-12-16").await.unwrap();
     assert_eq!(query, "(海报 OR poster) color:orange");
+}
+
+// --- Reading and organising ---------------------------------------------------
+
+const REPORT: &[u8] = include_bytes!("../../cerebri-ocr/tests/report.pdf");
+const SCAN: &[u8] = include_bytes!("../../cerebri-ocr/tests/scan.pdf");
+const HEIC: &[u8] = include_bytes!("../../cerebri-ocr/tests/mixed.heic");
+
+impl Service {
+    async fn upload(&self, cookie: &str, item: Value, file: Option<(&str, Vec<u8>)>) -> Response {
+        let mut form = Form::new().text("item", item.to_string());
+        if let Some((name, bytes)) = file {
+            form = form.part("file", Part::bytes(bytes).file_name(name.to_owned()));
+        }
+        let url = format!("{}/app/items", self.base);
+        self.http.post(url).header("cookie", cookie).multipart(form).send().await.unwrap()
+    }
+
+    async fn found(&self, cookie: &str, query: &str) -> Vec<String> {
+        let path = format!("/items?{query}");
+        let found = body(self.own(cookie, Method::GET, &path, Value::Null).await).await;
+        let items = found["items"].as_array().unwrap().iter();
+        items.map(|i| i["id"].as_str().unwrap().to_owned()).collect()
+    }
+}
+
+fn thing(kind: &str, key: &str) -> Value {
+    let mut item = capture(key, EVENING);
+    item["kind"] = json!(kind);
+    item
+}
+
+fn id(value: &Value) -> String {
+    value["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pdf_heic_and_other_files_are_kept_and_found_by_their_text() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let me = service.cookie().await;
+    let mut ids = Vec::new();
+    for (kind, name, bytes) in [
+        ("pdf", "report.pdf", REPORT.to_vec()),
+        ("pdf", "scan.pdf", SCAN.to_vec()),
+        ("image", "photo.heic", HEIC.to_vec()),
+        ("file", "notes.csv", "城市,温度\nOslo,-4".into()),
+        ("file", "evil.html", b"<!doctype html><script>1</script>".to_vec()),
+        ("file", "blob.bin", vec![0, 159, 146, 150]),
+    ] {
+        let saved =
+            service.upload(&me, thing(kind, &format!("key-{name}")), Some((name, bytes))).await;
+        assert_eq!(saved.status(), StatusCode::CREATED, "{name}");
+        ids.push(id(&body(saved).await));
+    }
+    service.finish_jobs().await;
+    let month = folder.path().join("files/Library/2026/12");
+    assert_eq!(std::fs::read(month.join("report.pdf")).unwrap(), REPORT);
+    assert!(month.join("notes.csv").is_file() && month.join("photo.heic").is_file());
+
+    for (words, at) in [("Revenue", 0), ("温度", 3)] {
+        assert_eq!(service.found(&me, &format!("q={words}")).await, [ids[at].clone()], "{words}");
+    }
+    // Words in pictures: the scan and the photo show the same sample.
+    let mut seen = service.found(&me, "q=Performance").await;
+    seen.sort();
+    assert_eq!(seen, [ids[1].clone(), ids[2].clone()]);
+
+    let report =
+        body(service.own(&me, Method::GET, &format!("/items/{}", ids[0]), Value::Null).await).await;
+    assert_eq!(report["title"], "Quarterly Report");
+    assert_eq!(report["sheets"], json!([[400.0, 300.0], [300.0, 400.0]]));
+    assert!(report["has_thumbnail"].as_bool().unwrap());
+    let failed = |v: &Value| v["stages"].as_array().unwrap().iter().any(|s| s["state"] == "failed");
+    assert!(!failed(&report), "{report}");
+    let page = format!("/items/{}/pages/1", ids[0]);
+    assert!(
+        body(service.own(&me, Method::GET, &page, Value::Null).await).await[0]["text"]
+            == "Second page"
+    );
+    let image =
+        service.own(&me, Method::GET, &format!("{page}/image?width=300"), Value::Null).await;
+    assert!(image.bytes().await.unwrap().starts_with(b"\x89PNG"));
+    let view = service.own(&me, Method::GET, &format!("/items/{}/view", ids[2]), Value::Null).await;
+    assert_eq!(view.headers()["content-type"], "image/png");
+
+    // A saved page never opens as a page of this origin.
+    let evil =
+        service.own(&me, Method::GET, &format!("/items/{}/original", ids[4]), Value::Null).await;
+    assert_eq!(evil.headers()["content-type"], "application/octet-stream");
+    assert!(evil.headers()["content-disposition"].to_str().unwrap().starts_with("attachment"));
+
+    let wrong =
+        service.upload(&me, thing("pdf", "key-wrong"), Some(("a.pdf", MIXED.to_vec()))).await;
+    assert_eq!(wrong.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_kept_whole_and_highlights_survive_a_new_copy() {
+    use axum::response::{Html, IntoResponse};
+    use axum::routing::get;
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let me = service.cookie().await;
+    let site = axum::Router::new()
+        .route("/post", get(async || {
+            Html("<html><head><title>Atlas</title><link rel=stylesheet href=/s.css><script src=/x.js></script></head>
+              <body onload=\"steal()\"><article><h1>Atlas</h1><p>The atlas is rebuilt every time a glyph is missing, which
+              takes long and is seen by the reader as a short stop. 图集重建 takes 12 ms. A second sentence makes this long enough
+              to count as the main text of the page, and a third one does no harm to anyone here at all.</p>
+              <img data-src=\"/a.png\" src=\"data:image/gif;base64,R0\"><a href=\"/next\">next</a><a href=\"javascript:bad()\">bad</a>
+              <iframe src=\"http://evil.example\"></iframe></article></body></html>")
+        }))
+        .route("/s.css", get(async || ([("content-type", "text/css")], "@import '/t.css'; body{background:url(a.png)} </style><script>no()</script>")))
+        .route("/t.css", get(async || ([("content-type", "text/css")], "p{color:red}")))
+        .route("/a.png", get(async || ([("content-type", "image/png")], MIXED).into_response()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/post", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
+
+    let mut link = thing("link", "key-page-1");
+    link["source"]["url"] = json!(format!("{address}?utm_source=x"));
+    let saved = id(&body(service.upload(&me, link.clone(), None).await).await);
+    service.finish_jobs().await;
+    let page =
+        service.own(&me, Method::GET, &format!("/items/{saved}/snapshot"), Value::Null).await;
+    let policy = page.headers()["content-security-policy"].to_str().unwrap().to_owned();
+    assert!(policy.contains("sandbox") && !policy.contains("script"), "{policy}");
+    let html = page.text().await.unwrap();
+    assert!(html.contains("图集重建") && html.contains("data:image/png;base64,"), "{html}");
+    assert!(html.contains("data:text/css;base64,") && html.contains("/next\""));
+    for bad in ["<script src", "</style><script", "onload", "javascript:", "<iframe"] {
+        assert!(!html.contains(bad), "{bad} in {html}");
+    }
+
+    // The same address again offers the one that is there.
+    link["source"]["url"] = json!(format!("{address}#part"));
+    let again = service.upload(&me, link, None).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+    let again = body(again).await;
+    assert_eq!(
+        (&again["error"]["code"], &again["error"]["item_id"]),
+        (&json!("already_saved"), &json!(saved))
+    );
+
+    let mark = json!({ "color": "green", "quote": "图集重建", "before": "stop. ", "after": " takes", "start": 5 });
+    let made = service.own(&me, Method::POST, &format!("/items/{saved}/highlights"), mark).await;
+    assert_eq!(made.status(), StatusCode::CREATED);
+    let mark = id(&body(made).await);
+    service
+        .own(&me, Method::PATCH, &format!("/highlights/{mark}"), json!({ "note": "慢的原因" }))
+        .await;
+    assert_eq!(service.found(&me, "q=原因").await, std::slice::from_ref(&saved));
+    service.own(&me, Method::POST, &format!("/items/{saved}/stages/page"), Value::Null).await;
+    service.finish_jobs().await;
+    let item =
+        body(service.own(&me, Method::GET, &format!("/items/{saved}"), Value::Null).await).await;
+    assert_eq!(item["highlights"][0]["note"], "慢的原因");
+    let all = body(service.own(&me, Method::GET, "/highlights", Value::Null).await).await;
+    assert_eq!(all[0]["item"]["id"], json!(saved));
+    service.own(&me, Method::DELETE, &format!("/highlights/{mark}"), Value::Null).await;
+    assert!(service.found(&me, "q=原因").await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_singlefile_upload_is_the_page_and_nothing_is_fetched() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let token = service.token(&[Scope::ItemsWrite]).await;
+    let page = "<!DOCTYPE html><html><title>Behind a login</title><body><main>只有登录后才能看到的内容</main>";
+    let send = |origin: &'static str| {
+        let form = Form::new()
+            .text("url", "http://127.0.0.1:9/private")
+            .part("file", Part::bytes(page.as_bytes().to_vec()).file_name("page.html"));
+        let url = format!("{}/api/v1/pages/singlefile", service.base);
+        service.http.post(url).bearer_auth(&token).header("origin", origin).multipart(form).send()
+    };
+    let first = send("chrome-extension://abcdef").await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first = body(first).await;
+    keep("SavedPage", "created", &first);
+    assert_eq!(body(send("chrome-extension://abcdef").await.unwrap()).await["created"], false);
+    assert_eq!(send("https://evil.example").await.unwrap().status(), StatusCode::FORBIDDEN);
+    service.finish_jobs().await;
+    let me = service.cookie().await;
+    assert_eq!(service.found(&me, "q=登录").await, [id(&first)]);
+    let kept = service
+        .own(&me, Method::GET, &format!("/items/{}/snapshot", id(&first)), Value::Null)
+        .await;
+    assert_eq!(kept.text().await.unwrap(), page);
+    // An extension has no way into the interface.
+    let url = format!("{}/app/days", service.base);
+    let peek =
+        service.http.get(url).header("cookie", &me).header("origin", "chrome-extension://abcdef");
+    assert_eq!(peek.send().await.unwrap().status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn collections_archive_and_tags_put_things_in_order() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let me = service.cookie().await;
+    let mut ids = Vec::new();
+    for (n, text) in ["渲染 atlas", "recipe", "渲染 again"].iter().enumerate() {
+        let mut note = thing("text", &format!("key-note-{n}"));
+        note["text"] = json!(text);
+        ids.push(id(&body(service.upload(&me, note, None).await).await));
+    }
+    let make = async |what: Value| service.own(&me, Method::POST, "/collections", what).await;
+    let plain = id(&body(make(json!({ "name": "Reading" })).await).await);
+    let smart = id(&body(make(json!({ "name": "Rendering", "query": "渲染" })).await).await);
+    assert_eq!(make(json!({ "name": "reading" })).await.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        make(json!({ "name": "x", "query": " ( " })).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let bulk = async |ids: &[String], action: Value| {
+        service
+            .own(&me, Method::POST, "/bulk", json!({ "ids": ids, "action": action }))
+            .await
+            .status()
+    };
+    let ok = StatusCode::NO_CONTENT;
+    assert_eq!(bulk(&ids[..2], json!({ "collect": plain })).await, ok);
+    assert_eq!(bulk(&ids[..2], json!({ "collect": smart })).await, StatusCode::CONFLICT);
+    assert_eq!(service.found(&me, &format!("collection={plain}")).await.len(), 2);
+    let rendering = format!("collection={smart}");
+    assert_eq!(service.found(&me, &rendering).await, [ids[2].clone(), ids[0].clone()]);
+    assert_eq!(bulk(&ids[..1], json!({ "take_out": plain })).await, ok);
+    assert_eq!(service.found(&me, &format!("collection={plain}")).await, [ids[1].clone()]);
+
+    assert_eq!(bulk(&ids[..1], json!({ "archive": true })).await, ok);
+    assert_eq!(service.found(&me, "archived=false").await.len(), 2);
+    assert_eq!(service.found(&me, "q=atlas").await, [ids[0].clone()], "a search still finds it");
+
+    assert_eq!(bulk(&ids, json!({ "add_tags": ["gpu"] })).await, ok);
+    assert_eq!(bulk(&ids[..1], json!({ "add_tags": ["GPU", "text"] })).await, ok);
+    let rename = async |merge: bool| {
+        let what = json!({ "from": "gpu", "to": "text", "merge": merge });
+        service.own(&me, Method::PATCH, "/tags", what).await
+    };
+    assert_eq!(body(rename(false).await).await["error"]["code"], "tag_exists");
+    assert_eq!(rename(true).await.status(), ok);
+    let tags = body(service.own(&me, Method::GET, "/tags", Value::Null).await).await;
+    assert_eq!(tags, json!([{ "name": "text", "count": 3 }]));
+    assert_eq!(service.found(&me, "q=tag:text").await.len(), 3);
+    assert_eq!(bulk(&ids[..2], json!("trash")).await, ok);
+    assert_eq!(service.found(&me, "trashed=true").await.len(), 2);
+    let gone =
+        service.own(&me, Method::DELETE, &format!("/collections/{plain}"), Value::Null).await;
+    assert_eq!(gone.status(), ok);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_goes_out_and_comes_back_whole() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let library = &service.library;
+    let karakeep = json!({ "bookmarks": [
+        { "createdAt": 1_700_000_000, "title": "Atlas", "tags": ["gpu"], "note": "n", "archived": true,
+          "content": { "type": "link", "url": "http://127.0.0.1:9/a" } },
+        { "createdAt": 1_700_000_001, "title": null, "tags": [],
+          "content": { "type": "text", "text": "第一条笔记" } },
+        { "createdAt": 1_700_000_002, "title": "gone", "tags": [], "content": null },
+    ] })
+    .to_string();
+    let first = library.import(&karakeep).await.unwrap();
+    assert_eq!((first.saved, first.already, first.skipped), (2, 0, 1));
+    let second = library.import(&karakeep).await.unwrap();
+    assert_eq!((second.saved, second.already, second.skipped), (0, 2, 1));
+    let me = service.cookie().await;
+    service.upload(&me, capture("key-image", EVENING), Some(("a.png", MIXED.to_vec()))).await;
+    let token = service.token(&[Scope::ItemsWrite]).await;
+    let form = Form::new()
+        .text("url", "https://example.com/")
+        .part("file", Part::bytes(b"<html><body>kept</body>".to_vec()));
+    let url = format!("{}/api/v1/pages/singlefile", service.base);
+    service.http.post(url).bearer_auth(token).multipart(form).send().await.unwrap();
+    while library.run_one().await.unwrap() {}
+
+    let out = folder.path().join("out");
+    let exported = library.export(&out).await.unwrap();
+    assert_eq!((exported.items, exported.files, exported.missing.len()), (4, 2, 0));
+    let all: Value =
+        serde_json::from_slice(&std::fs::read(exported.folder.join("library.json")).unwrap())
+            .unwrap();
+    let image = &all["items"][2];
+    let copy = exported.folder.join(image["file"].as_str().unwrap());
+    assert_eq!(std::fs::read(copy).unwrap(), MIXED);
+    assert_eq!(std::fs::read_dir(exported.folder.join("markdown")).unwrap().count(), 4);
+
+    let backup = library.back_up(&out).await.unwrap();
+    assert_eq!((backup.items, backup.files), (4, 2));
+    assert!(library.back_up(library.root()).await.is_err(), "not into itself");
+    let (root, data) = (folder.path().join("new/files"), folder.path().join("new/data"));
+    Library::restore_backup(&backup.folder, &root, &data).await.unwrap();
+    assert!(
+        Library::restore_backup(&backup.folder, &root, &data).await.is_err(),
+        "never over a library"
+    );
+    let again = Library::open_index_only(&root, &data).await.unwrap();
+    let filter = cerebri_core::Filter { q: Some("Performance".into()), ..Default::default() };
+    let hit = again.find(&filter, 0, 10).await.unwrap().hits.remove(0);
+    assert_eq!(std::fs::read(again.original(&hit.item).await.unwrap()).unwrap(), MIXED);
+
+    // One changed byte is noticed.
+    let victim = backup.folder.join("files").join(hit.item.path.unwrap());
+    let mut bytes = std::fs::read(&victim).unwrap();
+    bytes[100] ^= 1;
+    std::fs::write(&victim, bytes).unwrap();
+    let why = Library::check_backup(&backup.folder).await.unwrap_err().to_string();
+    assert!(why.contains("damaged"), "{why}");
 }

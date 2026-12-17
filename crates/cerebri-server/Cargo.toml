@@ -21,10 +21,11 @@ reqwest = { workspace = true, features = ["json", "multipart", "query"] }
 rust-embed = { version = "8", features = ["mime-guess"] }
 serde.workspace = true
 serde_json.workspace = true
-time = { workspace = true, features = ["local-offset"] }
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = "0.3"
+url = "2"
 
 [dev-dependencies]
 image.workspace = true

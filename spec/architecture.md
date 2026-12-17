@@ -34,18 +34,20 @@ TanStack Query, built into the program. No Redis and no separate search server.
 | Entity | Holds |
 |---|---|
 | Item | kind (`image` `link` `text` `pdf` `file`), title, note, captured time with UTC offset, saved time, source |
-| Asset | one file of an item: role (`original` `thumbnail` `snapshot`), path, SHA-256, perceptual hash, size, media type |
+| Asset | one file of an item: role (`original` `thumbnail`), path, SHA-256, perceptual hash, size, media type |
 | TextLayer | text from an asset: engine, engine version, languages, lines with boxes and confidence |
 | AiResult | output of one model run, by schema and prompt version (indexing.md) |
 | Suggestion | agent output waiting for the user: field, value, provider, model, time, state (`open` `accepted` `dismissed`) |
-| Tag, Collection, Annotation | the user's own organisation |
+| Document, Sheet | the text of a PDF or other file; for a PDF also each page with its lines and boxes |
+| Snapshot | a web page as one HTML file: SHA-256, size, time, whether the user sent it |
+| Highlight | colour, note, the words, up to 60 characters on either side, where they were |
+| Tag, Collection | the user's own organisation; a smart collection is a stored query |
 | Job | kind, item, state, attempts, next try, last error |
 | Token | name, scopes, hash of the secret, last used |
 | Access | one agent search or view: who, what, result, time |
 | Request | idempotency key, hash of the request, resulting item |
 
-Changes to the schema go through migrations. Tables for AiResult, Suggestion,
-Collection, Annotation and Access come with the phase that uses them.
+Changes to the schema go through migrations.
 
 ## Files
 
@@ -55,7 +57,7 @@ Collection, Annotation and Access come with the phase that uses them.
   Library/2026/12/<name>
   Trash/<item>/<name>
 ~/Library/Application Support/Cerebri/
-  cerebri.db   derived/ (thumbnails, snapshots)
+  cerebri.db   snapshots/<item>.html   derived/ (thumbnails; can be made again)
 ```
 
 - The day comes from `captured_at` **with its own UTC offset**: a capture at
@@ -65,7 +67,7 @@ Collection, Annotation and Access come with the phase that uses them.
   is taken gets ` 2`, ` 3` and so on; nothing is overwritten.
 - The same image saved on two days appears in both folders, as two files.
 - Deleting moves the file to `Trash/`. Nothing empties it yet.
-- HEIC, PDF and other files are not accepted yet.
+- Any file is accepted. HEIC stays as it is; a PNG made from it is shown.
 - People will rename, move and delete files in Finder. A missing file is looked
   for by hash inside the Cerebri folder, then shown as missing. It is never
   silently recreated, and its text stays searchable.
@@ -79,7 +81,7 @@ separate, so a failed page archive does not hold up text recognition.
 
 ## Text recognition
 
-Apple Vision through `objc2-vision`, behind a `TextRecognizer` trait.
+Apple Vision through `objc2-vision`, behind a `Reader` trait.
 
 Checked on macOS 26.6.2 on 2026-12-16 with four drawn lines mixing Chinese,
 English, numbers and a shell command:
@@ -101,6 +103,34 @@ What this means for the design:
 
 Languages: `zh-Hans` and `en-US` at first, a setting later.
 
+## Web pages, PDFs and other files
+
+**Web page.** Two stages. *Page* keeps title, preview and readable text. *Snapshot*
+then fetches the page again with its styles, pictures and fonts, and writes one HTML
+file with all of them inside: at most 400 files, 40 MB and 60 seconds. Scripts,
+frames, forms and handlers are left out. It is written here, and not with an archiving
+library, because those fetch by themselves and would get around the address check
+under Security. A page that comes as a file (SingleFile) is kept byte for byte and
+nothing is fetched.
+
+**PDF.** PDFKit gives the text of each page with its place. A page without text is
+drawn and read like an image. The reader shows drawn pages with real text over them.
+
+**Other files.** UTF-8 text up to 20 MB is searchable. The rest is found by name.
+
+**Highlights** are found again by their words and what stands around them, so they
+survive a new copy of the page. One that no longer fits is listed as not in the
+current text, never dropped.
+
+## Export and backup
+
+An **export** is for other programs: originals, saved pages, one Markdown file for
+each item, and `library.json`. A **backup** is for Cerebri: a consistent copy of the
+database without browser sessions, all originals and snapshots, and a list of
+SHA-256 sums. It counts as made only after a copy of its database was opened, checked
+and indexed again and every file was compared. Both are written under a name with
+"(incomplete)" that goes away at the end. Restoring works into an empty place only.
+
 ## Search
 
 FTS5 does not split Chinese, and its trigram tokenizer cannot find words of two
@@ -108,7 +138,7 @@ characters. So Rust prepares the text before indexing: runs of Chinese become
 overlapping pairs, other text becomes lower-case words, and the query is
 prepared the same way. A single Chinese character is found by prefix.
 
-Columns: title, body, text in images, description, note, tags, URL, file name.
+Columns: title, body (with the text of pages and files), text in images, description, note (with highlights), tags, URL, file name.
 Ranking is BM25 with more weight on title, note and tags. Each result names the
 columns that matched and gives a snippet.
 
@@ -142,8 +172,12 @@ So FTS5 stays. `crates/cerebri-core/tests/ten_thousand.rs` repeats this.
   browser then holds an HttpOnly, SameSite=Strict cookie for 90 days. Browsers
   share cookies between ports of 127.0.0.1, so another local server the user
   opens could receive it; the desktop app ends this.
-- Only text is kept from pages. When saved HTML is shown (phase F), it is in a
-  sandboxed frame without scripts, on its own origin.
+- A saved page is shown in a sandboxed frame. Its own policy allows what the file
+  carries and nothing else: no scripts, no requests, and an origin of its own. Other
+  saved files, HTML among them, can only be downloaded, never opened by the browser
+  as a page of Cerebri.
+- Browser extensions may call `/api/`, always with a token. The interface under
+  `/app` refuses them.
 - Image and PDF decoding has limits on pixels and size.
 - Secrets live in Keychain. They are not in the database, logs or exports.
 

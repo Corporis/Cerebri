@@ -100,6 +100,15 @@ fn is_welcome(app: &App, headers: &HeaderMap, uri: &Uri) -> bool {
     if !text(header::HOST).is_some_and(|h| app.is_own_host(h)) {
         return false;
     }
+    // A browser extension carries a token and no cookie, so the token decides.
+    let extension = text(header::ORIGIN).is_some_and(|o| {
+        ["chrome-extension://", "moz-extension://", "safari-web-extension://"]
+            .iter()
+            .any(|scheme| o.starts_with(scheme))
+    });
+    if extension {
+        return uri.path().starts_with("/api/");
+    }
     if headers.contains_key(header::ORIGIN)
         && !text(header::ORIGIN)
             .and_then(|o| o.strip_prefix("http://"))
@@ -124,15 +133,15 @@ async fn door(State(app): State<App>, request: Request, next: Next) -> Response 
         ("x-content-type-options", "nosniff"),
         ("referrer-policy", "no-referrer"),
         ("cross-origin-resource-policy", "same-origin"),
-        (
-            "content-security-policy",
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; \
-             form-action 'none'; frame-ancestors 'none'",
-        ),
     ] {
         headers.insert(name, HeaderValue::from_static(value));
     }
+    // A saved page brings a stricter one of its own.
+    headers.entry(header::CONTENT_SECURITY_POLICY).or_insert(HeaderValue::from_static(
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' blob:; connect-src 'self'; font-src 'self'; frame-src 'self'; \
+         base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ));
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     response
 }

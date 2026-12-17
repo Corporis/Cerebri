@@ -3,7 +3,9 @@
 
 mod access;
 mod agents;
+mod collections;
 mod files;
+mod highlights;
 mod items;
 mod jobs;
 pub mod ocr;
@@ -11,7 +13,9 @@ pub mod page;
 pub mod picture;
 pub mod query;
 mod search;
+mod snapshot;
 pub mod text;
+mod transfer;
 mod understanding;
 
 use std::path::{Path, PathBuf};
@@ -26,13 +30,16 @@ use tokio::sync::Notify;
 
 pub use access::{Caller, Scope, TokenInfo};
 pub use agents::{Access, Approval, Settings, Task, Usage};
+pub use collections::{Bulk, Collection};
 pub use files::{Upload, UploadWriter, write_private};
+pub use highlights::{Highlight, Marked, NewHighlight};
 pub use items::{
     Day, Edit, Intent, Item, Kind, NewItem, NewMetadata, NewSource, Overview, Saved, Shelf, Tag,
     kind_of_name,
 };
 pub use jobs::{JobView, Stage, State};
 pub use search::{Filter, Hit, MatchedIn, Page};
+pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{
     Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Model, Question, Understanding,
 };
@@ -72,7 +79,7 @@ pub struct Library {
     root: PathBuf,
     /// The database and everything that can be made again.
     data: PathBuf,
-    recognizer: Option<Box<dyn ocr::TextRecognizer>>,
+    reader: Option<Box<dyn ocr::Reader>>,
     fetcher: page::Fetcher,
     work: Notify,
     model: Mutex<Option<Arc<dyn Model>>>,
@@ -82,11 +89,11 @@ impl Library {
     pub async fn open(
         root: &Path,
         data: &Path,
-        recognizer: Option<Box<dyn ocr::TextRecognizer>>,
+        reader: Option<Box<dyn ocr::Reader>>,
         fetcher: page::Fetcher,
     ) -> Result<Self> {
         files::clear_incoming(root)?;
-        let library = Self::connect(root, data, recognizer, fetcher).await?;
+        let library = Self::connect(root, data, reader, fetcher).await?;
         library.recover_jobs().await?;
         Ok(library)
     }
@@ -99,11 +106,12 @@ impl Library {
     async fn connect(
         root: &Path,
         data: &Path,
-        recognizer: Option<Box<dyn ocr::TextRecognizer>>,
+        reader: Option<Box<dyn ocr::Reader>>,
         fetcher: page::Fetcher,
     ) -> Result<Self> {
         std::fs::create_dir_all(root)?;
         std::fs::create_dir_all(data.join("derived"))?;
+        std::fs::create_dir_all(data.join("snapshots"))?;
         #[cfg(unix)]
         {
             // Other people on this Mac have no business in the database.
@@ -125,7 +133,7 @@ impl Library {
             pool,
             root,
             data: data.canonicalize()?,
-            recognizer,
+            reader,
             fetcher,
             work: Notify::new(),
             model: Mutex::default(),

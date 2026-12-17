@@ -6,8 +6,8 @@ Cerebri is a local-first place for screenshots, images, web pages, PDFs and
 notes. It reads the text in your images on your Mac, and lets an agent you
 choose describe images and find them again from a sentence.
 
-> Status: early. Saving images, links and text, reading text in images, and
-> search work on macOS, and so do agents and the link with Oculi.
+> Status: early, macOS only. Saving, reading, highlighting, organizing and search
+> work, and so do agents and the link with Oculi.
 
 ## Try it
 
@@ -30,6 +30,23 @@ cargo build --release
 Files go to `~/Pictures/Cerebri`, the database to
 `~/Library/Application Support/Cerebri`. Other apps connect with a token from
 Settings.
+
+## Reading and organizing
+
+- A web page is kept as readable text and as one file that looks like the page.
+  For pages behind a login, set the [SingleFile](https://github.com/gildas-lormeau/SingleFile)
+  extension to upload to `http://127.0.0.1:4690/api/v1/pages/singlefile` with a token
+  from Settings (fields `file` and `url`), or drop its file onto the window.
+- Select text in a page, note or PDF to highlight it in one of four colors.
+- Point at a card and tick it to select several, then tag, collect, archive or delete.
+- A collection holds what you put in, or whatever a search finds.
+
+```sh
+cerebri import bookmarks.html     # from any browser, or a Karakeep export (JSON)
+cerebri export ~/Desktop          # originals, saved pages, Markdown and JSON
+cerebri backup /Volumes/Disk      # a copy, checked by restoring it
+cerebri restore "/Volumes/Disk/Cerebri backup 2026-12-17 09-00-00"
+```
 
 ## With an agent
 

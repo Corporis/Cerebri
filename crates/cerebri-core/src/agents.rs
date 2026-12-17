@@ -10,7 +10,7 @@ use time::OffsetDateTime;
 use crate::items::load;
 use crate::jobs::Stage;
 use crate::understanding::{Answer, Model, Understanding};
-use crate::{Caller, Error, Item, Library, Result, Scope, millis, random_hex, rfc3339};
+use crate::{Caller, Error, Item, Kind, Library, Result, Scope, millis, random_hex, rfc3339};
 
 const CLAIM_MS: i64 = 15 * 60_000;
 /// After this many claims without a result the user has a look.
@@ -230,7 +230,7 @@ impl Library {
               AND i.trashed_at IS NULL AND NOT i.private
               AND NOT EXISTS (SELECT 1 FROM private_folders f
                 WHERE substr(o.path, 1, length(f.path) + 1) = f.path || '/')
-              AND NOT EXISTS (SELECT 1 FROM jobs t WHERE t.item_id = i.id AND t.stage = 'text'
+              AND NOT EXISTS (SELECT 1 FROM jobs t WHERE t.item_id = i.id AND t.stage IN ('text', 'page')
                 AND t.state IN ('waiting', 'running'))";
         let until = now() + CLAIM_MS;
         let mut tasks = Vec::new();
@@ -255,11 +255,13 @@ impl Library {
             .bind(job)
             .execute(&mut *db)
             .await?;
+            let item = load(&mut db, &uid).await?;
             tasks.push(Task {
-                item: load(&mut db, &uid).await?,
                 claim,
                 expires_at: at(until),
-                image_allowed: by_user || settings.images_since_ms.is_some_and(|t| saved_ms >= t),
+                image_allowed: item.kind == Kind::Image
+                    && (by_user || settings.images_since_ms.is_some_and(|t| saved_ms >= t)),
+                item,
                 known_tags: Vec::new(),
             });
         }
@@ -306,6 +308,9 @@ impl Library {
     pub async fn task_image(&self, caller: &Caller, uid: &str, claim: &str) -> Result<Item> {
         let mut db = self.pool.acquire().await?;
         let (_, item, by_user) = self.claimed(&mut db, caller, uid, claim).await?;
+        if item.kind != Kind::Image {
+            return Err(Error::NotFound);
+        }
         let saved_ms: i64 = sqlx::query_scalar("SELECT saved_ms FROM items WHERE id = ?")
             .bind(item.row)
             .fetch_one(&mut *db)
@@ -389,7 +394,7 @@ impl Library {
             return Err(Error::Invalid("reason must have 1 to 300 characters".into()));
         }
         let item = self.shared_item(uid).await?;
-        if item.path.is_none() {
+        if item.kind != Kind::Image {
             return Err(Error::NotFound);
         }
         let mut db = self.write().await?;

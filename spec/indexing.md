@@ -29,7 +29,8 @@ off. Oculi marks the difference with `source.intent`: `automatic` or `explicit`.
 | 8 | Image embeddings | to be judged | – |
 | 9 | Related items | 2, 7 | C |
 
-A link has one stage instead of 2 to 5: `page`, which fetches it and keeps title,
+A link has two stages instead of 2 to 5: `snapshot`, which keeps the page as one file
+(architecture.md), and before it `page`, which fetches it and keeps title,
 description, main text and preview image.
 
 Stages 2 to 5 run at once. Stage 6 waits for 5, because recognised text helps the

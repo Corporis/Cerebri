@@ -1,58 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, Copy, Download, ExternalLink, EyeOff, RotateCw, ScanText, Trash2, X } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronLeft,
+  Copy,
+  Download,
+  ExternalLink,
+  EyeOff,
+  RotateCw,
+  ScanText,
+  Trash2,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 
-import { type Card, call, get, type Item, originalUrl, thumbnailUrl } from "./api";
+import { type Card, call, get, type Highlight, type Item, originalUrl, thumbnailUrl, viewUrl } from "./api";
 import { Button, clock, cx, dayName, Editable, Empty, IconButton, origin, size, useNotice } from "./parts";
 import { Described, DescribeButton } from "./agents";
-import { Reveal, Small, Step, useRetry } from "./views";
+import { InCollections, Ink } from "./organize";
+import { type Chosen, INKS, PdfReader, place, Sheet, TextReader } from "./reader";
+import { CancelStep, Reveal, Small, Step, useRetry } from "./views";
 
-/** The text lies over the image as real text, so it can be selected and copied. */
+/** Up to the size the image really has. */
 function Picture({ item, boxes }: { item: Item; boxes: boolean }) {
-  const w = item.width;
-  const h = item.height;
-  if (!w || !h) return <img src={originalUrl(item.id)} alt={item.title} className="max-h-full max-w-full object-contain" />;
+  const { width, height } = item;
+  if (!width || !height) return <img src={viewUrl(item.id)} alt={item.title} className="max-h-full max-w-full object-contain" />;
   return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      role="img"
-      aria-label={item.title}
+    <Sheet
+      href={viewUrl(item.id)}
+      label={item.title}
+      width={width}
+      height={height}
+      lines={item.lines}
+      boxes={boxes}
       className="max-h-full max-w-full"
-      // Never larger than the image really is.
-      style={{ width: w, height: "auto", aspectRatio: `${w} / ${h}` }}
-    >
-      <image href={originalUrl(item.id)} width={w} height={h} />
-      {item.lines.map((line, i) => {
-        const height = line.height * h;
-        return (
-          <g key={i}>
-            {boxes && (
-              <rect
-                x={line.x * w}
-                y={line.y * h}
-                width={line.width * w}
-                height={height}
-                fill="#007aff22"
-                stroke="#007aff"
-                strokeWidth={1}
-                vectorEffect="non-scaling-stroke"
-              />
-            )}
-            <text
-              x={line.x * w}
-              y={line.y * h + height * 0.8}
-              fontSize={height * 0.85}
-              textLength={line.width * w}
-              lengthAdjust="spacingAndGlyphs"
-              fill="transparent"
-              className="cursor-text select-text"
-            >
-              {line.text}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
+    />
   );
 }
 
@@ -87,12 +69,52 @@ function Other({ card, note, open }: { card: Card; note?: string; open: (id: str
   );
 }
 
-export function Detail(props: { id: string; close: () => void; open: (id: string) => void; findColor: (hex: string) => void }) {
+function Mark(props: { mark: Highlight; lost: boolean; active: boolean; choose: () => void; changed: () => void }) {
+  const { mark } = props;
+  const notice = useNotice();
+  const act = (method: string, change?: unknown) =>
+    call(method, `/highlights/${mark.id}`, change).then(props.changed, (e: Error) => notice({ text: e.message, bad: true }));
+  return (
+    <div className={cx("group mb-1 rounded-md p-1.5", props.active ? "bg-accent-soft" : "hover:bg-hover")}>
+      <button type="button" onClick={props.choose} className="flex w-full gap-2 text-left">
+        <Ink color={mark.color} />
+        <span className="line-clamp-3 min-w-0 flex-1 text-note break-words">{mark.quote}</span>
+      </button>
+      {props.lost && <p className="ml-4.5 text-small text-quiet">Not in the current text</p>}
+      <div className="ml-4.5">
+        <Editable label="Note on this highlight" placeholder="Add a note" value={mark.note ?? ""} save={(note) => act("PATCH", { note })} className="text-note placeholder:text-quiet" />
+      </div>
+      {props.active && (
+        <div className="ml-3.5 flex items-center gap-0.5">
+          {INKS.map((color) => (
+            <IconButton key={color} label={`Make it ${color}`} on={color === mark.color} onClick={() => act("PATCH", { color })}>
+              <span className="size-3 rounded-full" style={{ background: `var(--ink-${color})` }} />
+            </IconButton>
+          ))}
+          <span className="flex-1" />
+          <IconButton label="Remove the highlight" onClick={() => act("DELETE")}>
+            <Trash2 size={13} />
+          </IconButton>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Detail(props: {
+  mark?: string;
+  id: string;
+  close: () => void;
+  open: (id: string) => void;
+  findColor: (hex: string) => void;
+}) {
   const { id, close } = props;
   const client = useQueryClient();
   const notice = useNotice();
   const [boxes, setBoxes] = useState(false);
   const [tag, setTag] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [active, setActive] = useState<string | null>(props.mark ?? null);
   const query = useQuery({
     queryKey: ["item", id],
     queryFn: () => get<Item>(`/items/${id}`),
@@ -101,7 +123,7 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
   });
   const bad = (e: Error) => notice({ text: e.message, bad: true });
   const edit = useMutation({
-    mutationFn: (change: { title?: string; note?: string; tags?: string[]; private?: boolean }) => call("PATCH", `/items/${id}`, change),
+    mutationFn: (change: { title?: string; note?: string; tags?: string[]; private?: boolean; archived?: boolean }) => call("PATCH", `/items/${id}`, change),
     onSettled: () => client.invalidateQueries(),
     onError: bad,
   });
@@ -131,6 +153,17 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
   if (!item) return null;
   const imageText = item.lines.map((l) => l.text).join("\n");
   const copy = (text: string) => navigator.clipboard.writeText(text).then(() => notice({ text: "Text copied" }), bad);
+  const marking = {
+    marks: item.highlights,
+    active,
+    choose: setActive,
+    save: (chosen: Chosen, color: string) =>
+      void call<Highlight>("POST", `/items/${id}/highlights`, { ...chosen, color }).then((made) => {
+        setActive(made.id);
+        client.invalidateQueries();
+      }, bad),
+  };
+  const lost = (m: Highlight) => item.kind !== "pdf" && !place(item.text ?? "", m);
   const addTag = () => {
     if (tag.trim()) edit.mutate({ tags: [...item.tags, tag] });
     setTag("");
@@ -142,11 +175,27 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           <ChevronLeft size={16} />
         </IconButton>
         <span className="flex-1" />
+        {item.snapshot_at && (
+          <div role="group" aria-label="View" className="mr-2 flex rounded-md bg-field p-0.5 text-note">
+            {[false, true].map((whole) => (
+              <button
+                key={String(whole)}
+                type="button"
+                aria-pressed={saved === whole}
+                onClick={() => setSaved(whole)}
+                className={cx("h-5 rounded-sm px-2", saved === whole && "bg-accent-soft text-accent")}
+              >
+                {whole ? "Saved Page" : "Reader"}
+              </button>
+            ))}
+          </div>
+        )}
         {item.kind === "image" && (
-          <>
-            <IconButton label="Show where text was found" on={boxes} disabled={!imageText} onClick={() => setBoxes(!boxes)}>
-              <ScanText size={15} />
-            </IconButton>
+          <IconButton label="Show where text was found" on={boxes} disabled={!imageText} onClick={() => setBoxes(!boxes)}>
+            <ScanText size={15} />
+          </IconButton>
+        )}
+        {item.file_name && (
             <a
               href={originalUrl(id)}
               download={item.file_name ?? true}
@@ -156,7 +205,6 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
             >
               <Download size={15} />
             </a>
-          </>
         )}
         {item.url && (
           <a
@@ -185,6 +233,13 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           <EyeOff size={15} />
         </IconButton>
         <DescribeButton item={item} />
+        <IconButton
+          label={item.archived ? "Put back into the library" : "Archive"}
+          on={item.archived}
+          onClick={() => edit.mutate({ archived: !item.archived })}
+        >
+          {item.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+        </IconButton>
         <IconButton label="Move to the Trash" onClick={() => remove.mutate()}>
           <Trash2 size={15} />
         </IconButton>
@@ -194,18 +249,28 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           <div className="grid min-w-0 flex-1 place-items-center overflow-auto p-8">
             <Picture item={item} boxes={boxes} />
           </div>
+        ) : saved ? (
+          <iframe
+            title={`${item.title}, as it was saved`}
+            src={`/app/items/${id}/snapshot`}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            className="min-w-0 flex-1 bg-white"
+          />
+        ) : item.sheets.length ? (
+          <PdfReader item={item} {...marking} />
         ) : (
           <article className="min-w-0 flex-1 overflow-y-auto px-8 py-10">
             <div className="mx-auto max-w-[66ch]">
-              {item.kind === "link" && <h1 className="mb-4 text-[26px] leading-8 font-semibold text-balance">{item.title}</h1>}
+              {item.kind !== "text" && item.text && <h1 className="mb-4 text-[26px] leading-8 font-semibold text-balance">{item.title}</h1>}
               {item.kind === "link" && item.has_thumbnail && (
                 <img src={thumbnailUrl(id)} alt="" className="mb-6 max-h-80 w-full rounded-lg object-cover" />
               )}
-              <div className="space-y-4 break-words text-read">
-                {(item.text ?? "").split(/\n+/).map((p, i) => (
-                  <p key={i}>{p}</p>
-                ))}
-              </div>
+              <TextReader text={item.text ?? ""} {...marking} />
+              {(item.kind === "pdf" || item.kind === "file") && !item.text && (
+                <Empty title={item.file_name ?? item.title}>
+                  Cerebri keeps this file but cannot show it. Download it, or show it in Finder.
+                </Empty>
+              )}
               {item.kind === "link" && !item.text && (
                 <p className="text-quiet">The address is saved. Its text has not been read.</p>
               )}
@@ -234,6 +299,28 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
               lines={2}
               save={(note) => edit.mutate({ note })}
             />
+          </Part>
+
+          {!!item.highlights.length && (
+            <Part title="Highlights">
+              {item.highlights.map((m) => (
+                <Mark
+                  key={m.id}
+                  mark={m}
+                  lost={lost(m)}
+                  active={active === m.id}
+                  choose={() => {
+                    setSaved(false);
+                    setActive(m.id);
+                  }}
+                  changed={() => void client.invalidateQueries()}
+                />
+              ))}
+            </Part>
+          )}
+
+          <Part title="Collections">
+            <InCollections id={id} own={item.collections} />
           </Part>
 
           <Part title="My tags">
@@ -331,7 +418,10 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
                   .filter((s) => s.state !== "done")
                   .map((s) => (
                     <div key={s.stage}>
-                      <Step stage={s} />
+                      <span className="flex items-center gap-1">
+                        <Step stage={s} />
+                        <CancelStep id={id} stage={s} />
+                      </span>
                       {s.error && <p className="ml-4.5 text-small text-quiet">{s.error}</p>}
                     </div>
                   ))}
@@ -342,7 +432,7 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
           {(item.url || item.folder || item.application || item.window_title) && (
           <Part
             title="Source"
-            action={item.kind === "image" && <Reveal id={id} label="Show the file in Finder" />}
+            action={item.file_name && <Reveal id={id} label="Show the file in Finder" />}
           >
             <div className="space-y-0.5 text-note break-words">
               {item.url && <p className="line-clamp-3 break-all">{item.url}</p>}
@@ -351,7 +441,7 @@ export function Detail(props: { id: string; close: () => void; open: (id: string
               {item.folder && <p>{item.folder}</p>}
               {item.bytes != null && (
                 <p className={cx("text-quiet")}>
-                  {item.media_type?.replace("image/", "").toUpperCase()}
+                  {item.media_type?.replace(/^.*\//, "").replace("octet-stream", "file").toUpperCase()}
                   {item.width && ` · ${item.width} × ${item.height}`} · {size(item.bytes)}
                 </p>
               )}

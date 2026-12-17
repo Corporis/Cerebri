@@ -54,7 +54,7 @@ impl UploadWriter {
 
     /// `name` is what the sender calls the file, if it says.
     pub fn finish(self, name: Option<String>) -> Result<Upload> {
-        let media_type = picture::media_type(&self.head).ok_or(Error::Unsupported)?;
+        let media_type = picture::media_type(&self.head).unwrap_or("application/octet-stream");
         self.file.as_file().sync_all()?;
         Ok(Upload {
             file: self.file,
@@ -67,10 +67,19 @@ impl UploadWriter {
 }
 
 impl Upload {
+    pub(crate) fn path(&self) -> &Path {
+        self.file.path()
+    }
+
     /// Moves the file into the library and returns its path there. A name that
     /// is taken gets a number.
-    pub(crate) fn place(self, root: &Path, folder: &Path, name: &str) -> Result<PathBuf> {
-        let extension = picture::extension(self.media_type);
+    pub(crate) fn place(
+        self,
+        root: &Path,
+        folder: &Path,
+        name: &str,
+        extension: &str,
+    ) -> Result<PathBuf> {
         fs::create_dir_all(root.join(folder))?;
         let mut file = self.file;
         for n in 1..10_000 {
@@ -151,6 +160,12 @@ pub(crate) fn safe_name(name: &str) -> Option<String> {
     (!clean.is_empty()).then(|| clean.to_owned())
 }
 
+pub(crate) fn safe_extension(name: &str) -> Option<String> {
+    let given = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
+    let fits = given.len() <= 10 && given.bytes().all(|b| b.is_ascii_alphanumeric());
+    fits.then_some(given)
+}
+
 pub(crate) fn hash_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
@@ -198,6 +213,10 @@ impl Library {
 
     pub(crate) fn thumbnail_path(&self, uid: &str) -> PathBuf {
         self.data.join("derived").join(format!("{uid}.thumb"))
+    }
+
+    pub(crate) fn snapshot_path(&self, uid: &str) -> PathBuf {
+        self.data.join("snapshots").join(format!("{uid}.html"))
     }
 
     /// Where the original is now. Follows it if the user renamed or moved it

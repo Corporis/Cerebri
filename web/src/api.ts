@@ -1,11 +1,11 @@
 // The service's own interface routes. Cookies sign the browser in.
 
-export type Kind = "image" | "link" | "text";
+export type Kind = "image" | "link" | "text" | "pdf" | "file";
 export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "caption" | "url" | "file_name" | "color";
 export type State = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
 export interface Stage {
-  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "understanding";
+  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "snapshot" | "understanding";
   state: State;
   attempts: number;
   error: string | null;
@@ -32,6 +32,8 @@ export interface Card {
   caption: string | null;
   title_by_ai: boolean;
   kept_out: boolean;
+  archived: boolean;
+  pages: number | null;
   reason?: string;
   matched_in?: Place[];
   snippet?: string | null;
@@ -61,8 +63,34 @@ export interface Item extends Card {
   window_title: string | null;
   device: string | null;
   related: Card[];
+  /** Width and height of each page of a PDF. */
+  sheets: [number, number][];
+  snapshot_at: string | null;
+  highlights: Highlight[];
+  collections: Collection[];
   private: boolean;
   ai: Described | null;
+}
+
+export type Ink = "yellow" | "green" | "blue" | "pink";
+
+export interface Highlight {
+  id: string;
+  color: Ink;
+  quote: string;
+  before: string;
+  after: string;
+  start: number;
+  page: number | null;
+  note: string | null;
+  created_at: string;
+}
+
+export interface Collection {
+  id: string;
+  name: string;
+  query: string | null;
+  count: number | null;
 }
 
 export interface Described {
@@ -128,6 +156,7 @@ export class Refused extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly item?: string,
   ) {
     super(message);
   }
@@ -138,7 +167,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   try {
     response = await fetch(`/app${path}`, {
       method,
-      ...(body instanceof FormData
+      ...(body instanceof FormData || typeof body === "string"
         ? { body }
         : body !== undefined && {
             body: JSON.stringify(body),
@@ -150,7 +179,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   }
   if (!response.ok) {
     const answer = await response.json().catch(() => null);
-    throw new Refused(answer?.error?.code ?? "unknown", answer?.error?.message ?? "Something went wrong.");
+    throw new Refused(answer?.error?.code ?? "unknown", answer?.error?.message ?? "Something went wrong.", answer?.error?.item_id);
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }
@@ -158,6 +187,8 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
 export const get = <T>(path: string) => call<T>("GET", path);
 
 export const originalUrl = (id: string) => `/app/items/${id}/original`;
+/** Like the original, in a form every browser shows. */
+export const viewUrl = (id: string) => `/app/items/${id}/view`;
 export const thumbnailUrl = (id: string) => `/app/items/${id}/thumbnail`;
 
 const two = (n: number) => String(Math.trunc(Math.abs(n))).padStart(2, "0");
@@ -175,23 +206,39 @@ function localTime(at = new Date()): string {
 
 export type Adding = { file: File } | { url: string } | { text: string };
 
-export function add(what: Adding): Promise<Card> {
+const IMAGES = /\.(png|jpe?g|webp|gif|tiff?|hei[cf])$/i;
+
+/** What to call a file. A page saved by SingleFile says where it came from. */
+async function kindOf(file: File): Promise<{ kind: Kind; url?: string }> {
+  if (IMAGES.test(file.name) || /^image\/(png|jpeg|webp|gif|tiff|heic|heif)$/.test(file.type)) return { kind: "image" };
+  if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") return { kind: "pdf" };
+  if (/\.html?$/i.test(file.name)) {
+    const head = await file.slice(0, 4000).text();
+    const url = /Page saved with SingleFile\s+url:\s*(https?:\/\/\S+)/.exec(head)?.[1];
+    if (url) return { kind: "link", url };
+  }
+  return { kind: "file" };
+}
+
+/** `again`: also if the address is there already. */
+export async function add(what: Adding, again = false): Promise<Card> {
   const form = new FormData();
+  const given = "file" in what ? await kindOf(what.file) : null;
   const item = {
     schema_version: 1,
-    kind: "file" in what ? "image" : "url" in what ? "link" : "text",
+    kind: given?.kind ?? ("url" in what ? "link" : "text"),
     source: {
       client: "cerebri",
       captured_at: localTime(),
       intent: "explicit",
-      url: "url" in what ? what.url : null,
+      url: "url" in what ? what.url : (given?.url ?? null),
     },
     text: "text" in what ? what.text : null,
     idempotency_key: crypto.randomUUID(),
   };
   form.append("item", JSON.stringify(item));
   if ("file" in what) form.append("file", what.file);
-  return call("POST", "/items", form);
+  return call("POST", `/items?again=${again || !!given?.url}`, form);
 }
 
 /** One address on its own is a link; everything else is text. */

@@ -13,6 +13,9 @@ pub(crate) const ITEM_COLUMNS: &str = "
     p.title AS page_title, p.description AS page_description, p.site AS page_site,
     p.text AS page_text, t.text AS image_text,
     ai.title AS ai_title, ai.caption AS ai_caption, ai.words AS ai_words,
+    d.title AS doc_title, d.pages, d.text AS doc_text, s.saved_at AS snapshot_at,
+    (SELECT group_concat(h.quote || char(10) || coalesce(h.note, ''), char(10))
+       FROM highlights h WHERE h.item_id = i.id) AS marked,
     (i.private OR EXISTS (SELECT 1 FROM private_folders f
        WHERE substr(o.path, 1, length(f.path) + 1) = f.path || '/')) AS kept_out,
     (SELECT group_concat(name, char(31)) FROM (SELECT g.name FROM item_tags x
@@ -20,6 +23,8 @@ pub(crate) const ITEM_COLUMNS: &str = "
   FROM items i
   LEFT JOIN originals o ON o.item_id = i.id
   LEFT JOIN pages p ON p.item_id = i.id
+  LEFT JOIN documents d ON d.item_id = i.id
+  LEFT JOIN snapshots s ON s.item_id = i.id
   LEFT JOIN text_layers t ON t.item_id = i.id
   LEFT JOIN ai_results ai ON ai.item_id = i.id";
 
@@ -37,6 +42,11 @@ pub struct Filter {
     pub daily_only: bool,
     pub trashed: bool,
     pub content_type: Option<String>,
+    /// `None` takes both.
+    pub archived: Option<bool>,
+    /// A folder of the library and everything in it.
+    pub folder: Option<String>,
+    pub collection: Option<String>,
     /// For agents and other clients: without what is kept from them.
     pub shared_only: bool,
 }
@@ -74,10 +84,13 @@ fn columns(item: &Item) -> [(MatchedIn, String); 8] {
         parts.iter().filter_map(|p| p.as_deref()).collect::<Vec<_>>().join("\n")
     };
     [
-        (MatchedIn::Title, join(&[&item.title, &item.page_title])),
-        (MatchedIn::Note, join(&[&item.note])),
+        (MatchedIn::Title, join(&[&item.title, &item.page_title, &item.doc_title])),
+        (MatchedIn::Note, join(&[&item.note, &item.marked])),
         (MatchedIn::Tags, item.tags().join("\u{3001}")),
-        (MatchedIn::Body, join(&[&item.body, &item.page_description, &item.page_text])),
+        (
+            MatchedIn::Body,
+            join(&[&item.body, &item.page_description, &item.page_text, &item.doc_text]),
+        ),
         (MatchedIn::TextInImage, join(&[&item.image_text])),
         (MatchedIn::Url, join(&[&item.url])),
         (MatchedIn::FileName, item.file_name().unwrap_or("").to_owned()),
@@ -118,6 +131,10 @@ impl Library {
             Some(hex) => {
                 Some(parse_hex(hex).ok_or(Error::Invalid("a color looks like #1e90ff".into()))?)
             }
+            None => None,
+        };
+        let collection = match &filter.collection {
+            Some(uid) => Some(self.collection(uid).await?),
             None => None,
         };
         let wanted = node.as_ref().map(Node::wanted).unwrap_or_default();
@@ -171,6 +188,31 @@ impl Library {
         if let Some(tag) = &filter.tag {
             sql.push(" AND ");
             query::push_tag(&mut sql, tag);
+        }
+        if let Some(archived) = filter.archived {
+            sql.push(" AND i.archived = ").push_bind(archived);
+        }
+        if let Some(folder) = &filter.folder {
+            sql.push(" AND substr(o.path, 1, length(").push_bind(folder);
+            sql.push(") + 1) = ").push_bind(folder).push(" || '/'");
+        }
+        if let Some(collection) = &collection {
+            match &collection.query {
+                Some(query) => match query::parse(&format!("{query} ")) {
+                    Some(node) => {
+                        sql.push(" AND ");
+                        node.push_sql(&mut sql);
+                    }
+                    None => return Ok(Page { hits: Vec::new(), next: None }),
+                },
+                None => {
+                    sql.push(
+                        " AND i.id IN (SELECT x.item_id FROM collection_items x
+                           JOIN collections c ON c.id = x.collection_id WHERE c.uid = ",
+                    );
+                    sql.push_bind(&collection.id).push(")");
+                }
+            }
         }
         if filter.daily_only {
             sql.push(" AND o.path LIKE 'Daily captures/%'");

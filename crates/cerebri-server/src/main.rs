@@ -55,6 +55,16 @@ enum Command {
         #[arg(long = "as", default_value = OWN, value_parser = ["claude-code", "codex", OWN])]
         agent: String,
     },
+    /// Add browser bookmarks (HTML) or a Karakeep export (JSON)
+    Import { file: PathBuf },
+    /// Write everything into a new folder: originals, Markdown and JSON
+    Export { folder: PathBuf },
+    /// Copy the library into a new folder and check the copy by restoring it
+    Backup { folder: PathBuf },
+    /// Check a backup by restoring it into a temporary place
+    CheckBackup { backup: PathBuf },
+    /// Restore a backup into an empty library
+    Restore { backup: PathBuf },
     /// Make the search index again from the database
     RebuildIndex,
 }
@@ -65,6 +75,8 @@ async fn run(cli: Cli) -> Result<(), String> {
     let library = cli.library.or_else(default_library).ok_or_else(no_home)?;
     let port = cli.port;
     let service = |agent: &str| client::Service::new(&data, port, agent);
+    let text = |e: cerebri_core::Error| e.to_string();
+    let absolute = |p: PathBuf| std::path::absolute(p).map_err(|e| e.to_string());
     let show = |value: serde_json::Value| println!("{value:#}");
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
@@ -111,8 +123,32 @@ async fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Mcp { agent } => mcp::run(service(&agent)?).await.map_err(|e| e.to_string()),
+        Command::Import { file } => {
+            let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+            let library = Library::open_index_only(&library, &data).await.map_err(text)?;
+            show(serde_json::json!(library.import(&source).await.map_err(text)?));
+            Ok(())
+        }
+        Command::Export { folder } => {
+            let library = Library::open_index_only(&library, &data).await.map_err(text)?;
+            show(serde_json::json!(library.export(&absolute(folder)?).await.map_err(text)?));
+            Ok(())
+        }
+        Command::Backup { folder } => {
+            let library = Library::open_index_only(&library, &data).await.map_err(text)?;
+            show(serde_json::json!(library.back_up(&absolute(folder)?).await.map_err(text)?));
+            Ok(())
+        }
+        Command::CheckBackup { backup } => {
+            show(serde_json::json!(Library::check_backup(&backup).await.map_err(text)?));
+            Ok(())
+        }
+        Command::Restore { backup } => {
+            let done = Library::restore_backup(&backup, &library, &data).await.map_err(text)?;
+            show(serde_json::json!(done));
+            Ok(())
+        }
         Command::RebuildIndex => {
-            let text = |e: cerebri_core::Error| e.to_string();
             let library = Library::open_index_only(&library, &data).await.map_err(text)?;
             println!("{} items", library.rebuild_index().await.map_err(text)?);
             Ok(())

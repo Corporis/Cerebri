@@ -543,9 +543,9 @@ impl Library {
             return Err(Failure::Never("This item is kept from agents.".into()));
         }
         let image = if item.kind == Kind::Image {
-            let path = self.original(&item).await.map_err(later)?;
+            let (bytes, _) = self.view(&item).await.map_err(later)?;
             let made = tokio::task::spawn_blocking(move || {
-                let source = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+                let source = std::io::Cursor::new(bytes);
                 crate::picture::for_model(&crate::picture::decode(source).ok()?).ok()
             });
             let bytes = made.await.ok().flatten();
@@ -554,15 +554,18 @@ impl Library {
             None
         };
         let known = self.known_tags(&item).await.map_err(later)?;
-        let text: String = [&item.image_text, &item.body, &item.page_text]
+        let text: String = [&item.image_text, &item.body, &item.page_text, &item.doc_text]
             .into_iter()
             .flatten()
             .flat_map(|t| t.chars())
             .take(12_000)
             .collect();
+        if image.is_none() && text.trim().is_empty() {
+            return Err(Failure::Never("There is no text to describe.".into()));
+        }
         let question = Question {
             instructions: INSTRUCTIONS.into(),
-            text: json!({ "known_tags": known, "recognised_text": text }).to_string(),
+            text: json!({ "known_tags": known, "kind": item.kind, "text": text }).to_string(),
             image,
             schema: schema(),
         };

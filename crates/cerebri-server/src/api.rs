@@ -9,11 +9,12 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use cerebri_core::{
-    Approval, CONTENT_TYPES, Caller, Filter, Hit, INSTRUCTIONS, Item, Kind, Library, NewItem,
-    Scope, Shelf, Understanding, Upload,
+    Approval, CONTENT_TYPES, Caller, Filter, Hit, INSTRUCTIONS, Intent, Item, Kind, Library,
+    NewItem, NewMetadata, NewSource, Scope, Shelf, Understanding, Upload,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 use crate::app::{App, MAX_UPLOAD};
 use crate::reply::{Failure, Reply};
@@ -22,6 +23,7 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/health", get(health))
         .route("/items", get(list).post(create))
+        .route("/pages/singlefile", post(single_file))
         .route("/items/{id}", get(read))
         .route("/items/{id}/status", get(status))
         .route("/search", get(search))
@@ -149,6 +151,51 @@ async fn create(
     ))
 }
 
+/// What the SingleFile extension sends: the page as one file, and its address.
+async fn single_file(
+    State(app): State<App>,
+    client: Client,
+    form: Result<Multipart, MultipartRejection>,
+) -> Reply<(StatusCode, Json<Value>)> {
+    client.needs(Scope::ItemsWrite)?;
+    let mut form = form.map_err(|e| Failure::invalid(e.body_text()))?;
+    let (mut url, mut file) = (None, None);
+    while let Some(field) = form.next_field().await.map_err(|e| Failure::invalid(e.body_text()))? {
+        match field.name() {
+            Some("url") => {
+                url = Some(field.text().await.map_err(|e| Failure::invalid(e.body_text()))?);
+            }
+            Some("file") => file = Some(receive(&app.library, field).await?),
+            _ => {}
+        }
+    }
+    let file = file.ok_or_else(|| Failure::invalid("the part named file is missing"))?;
+    // The same file sent twice is one item; a changed page is another.
+    let key = format!("singlefile-{}", file.sha256);
+    if let Some(before) = app.library.saved_with(client.0.token_id, &key).await? {
+        return Ok((StatusCode::OK, Json(json!({ "id": before.uid, "created": false }))));
+    }
+    let new = NewItem {
+        schema_version: 1,
+        kind: Kind::Link,
+        source: NewSource {
+            client: "singlefile".into(),
+            captured_at: OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc()),
+            intent: Intent::Explicit,
+            application: None,
+            window_title: None,
+            url,
+            device: None,
+        },
+        metadata: NewMetadata::default(),
+        text: None,
+        sha256: None,
+        idempotency_key: key,
+    };
+    let saved = app.library.save(Some(client.0.token_id), new, Some(file), Shelf::Library).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": saved.item.uid, "created": saved.created }))))
+}
+
 fn summary(item: &Item, snippet: Option<&str>) -> Value {
     json!({
         "id": item.uid,
@@ -262,7 +309,8 @@ async fn read(
     value["colors"] = json!(app.library.colors(&item).await?);
     value["ai"] = json!(app.library.described(&item).await?.map(|d| d.result));
     value["untrusted"]["text_in_image"] = json!(item.image_text);
-    value["untrusted"]["text"] = json!(item.body.as_ref().or(item.page_text.as_ref()));
+    value["untrusted"]["text"] = json!(item.reading());
+    value["untrusted"]["highlights"] = json!(app.library.highlights(&item).await?);
     Ok(Json(value))
 }
 
@@ -313,8 +361,7 @@ async fn original_request(
 }
 
 async fn image(app: &App, item: &Item) -> Reply<Response> {
-    let bytes = tokio::fs::read(app.library.original(item).await?).await?;
-    let kind = item.media_type.clone().unwrap_or_default();
+    let (bytes, kind) = app.library.view(item).await?;
     Ok(([(header::CONTENT_TYPE, kind)], bytes).into_response())
 }
 
@@ -370,8 +417,7 @@ async fn claim(
         .map(|task| {
             let mut item = summary(&task.item, None);
             item["untrusted"]["text_in_image"] = json!(task.item.image_text);
-            item["untrusted"]["text"] =
-                json!(task.item.body.as_ref().or(task.item.page_text.as_ref()));
+            item["untrusted"]["text"] = json!(task.item.reading());
             json!({
                 "id": task.item.uid,
                 "claim_id": task.claim,

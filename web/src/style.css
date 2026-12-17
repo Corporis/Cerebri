@@ -20,6 +20,7 @@
   --color-bad-soft: light-dark(#fbe6e5, #452625);
   --color-white: #ffffff;
   --radius-*: initial;
+  --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
@@ -71,4 +72,16 @@
       transition: none !important;
     }
   }
+}
+
+/* Highlights: the ink itself, and what lies behind text. */
+:root {
+  --ink-yellow: #f7c948;
+  --ink-green: #63c77b;
+  --ink-blue: #5aa7f5;
+  --ink-pink: #f08ab4;
+  --ink-yellow-soft: light-dark(#fbe9a8, #6b5714);
+  --ink-green-soft: light-dark(#c7ecd0, #24593a);
+  --ink-blue-soft: light-dark(#cbe2fb, #234a73);
+  --ink-pink-soft: light-dark(#fad4e2, #6b2f49);
 }

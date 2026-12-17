@@ -10,7 +10,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use cerebri_core::{Edit, Filter, Item, JobView, Kind, Scope, Shelf, Stage};
+use cerebri_core::{Bulk, Edit, Filter, Item, JobView, Kind, NewHighlight, Scope, Shelf, Stage};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -31,6 +31,23 @@ pub fn routes(app: App) -> Router<App> {
         .route("/items/{id}/thumbnail", get(thumbnail))
         .route("/items/{id}/reveal", post(reveal))
         .route("/items/{id}/stages/{stage}", post(retry).delete(cancel))
+        .route("/items/{id}/view", get(view))
+        .route("/items/{id}/snapshot", get(snapshot))
+        .route("/items/{id}/pages/{number}", get(page))
+        .route("/items/{id}/pages/{number}/image", get(page_image))
+        .route("/items/{id}/highlights", post(highlight))
+        .route("/highlights", get(highlights))
+        .route("/highlights/{id}", axum::routing::patch(change_highlight).delete(remove_highlight))
+        .route("/collections", get(collections).post(create_collection))
+        .route(
+            "/collections/{id}",
+            axum::routing::patch(change_collection).delete(remove_collection),
+        )
+        .route("/bulk", post(bulk))
+        .route("/clients", get(clients))
+        .route("/import", post(import))
+        .route("/export", post(export))
+        .route("/backup", post(back_up))
         .route("/days", get(days))
         .route("/folders", get(folders))
         .route("/inbox", get(inbox))
@@ -84,7 +101,10 @@ fn card(item: &Item, has_thumbnail: bool) -> Value {
         "own_title": item.title,
         "excerpt": excerpt(&item.body)
             .or_else(|| excerpt(&item.page_description))
-            .or_else(|| excerpt(&item.page_text)),
+            .or_else(|| excerpt(&item.page_text))
+            .or_else(|| excerpt(&item.doc_text)),
+        "archived": item.archived,
+        "pages": item.pages,
         "captured_at": item.captured_at,
         "saved_at": item.saved_at,
         "client": item.client,
@@ -117,6 +137,9 @@ struct Finding {
     tag: Option<String>,
     client: Option<String>,
     color: Option<String>,
+    archived: Option<bool>,
+    folder: Option<String>,
+    collection: Option<String>,
     #[serde(default)]
     daily: bool,
     #[serde(default)]
@@ -135,6 +158,9 @@ async fn find(State(app): State<App>, Query(f): Query<Finding>) -> Reply<Json<Va
         tag: f.tag,
         client: f.client,
         color: f.color,
+        archived: f.archived,
+        folder: f.folder,
+        collection: f.collection,
         daily_only: f.daily,
         trashed: f.trashed,
         ..Filter::default()
@@ -150,11 +176,24 @@ async fn find(State(app): State<App>, Query(f): Query<Finding>) -> Reply<Json<Va
     Ok(Json(json!({ "items": items, "next": page.next })))
 }
 
+#[derive(Deserialize)]
+struct Creating {
+    /// Also if the address is there already.
+    #[serde(default)]
+    again: bool,
+}
+
 async fn create(
     State(app): State<App>,
+    Query(how): Query<Creating>,
     form: Result<Multipart, MultipartRejection>,
 ) -> Reply<(StatusCode, Json<Value>)> {
     let (new, file) = read_form(&app.library, form).await?;
+    if let (Kind::Link, Some(url), false) = (new.kind, &new.source.url, how.again)
+        && let Some(before) = app.library.saved_before(url).await?
+    {
+        return Err(Failure::already_saved(&before.uid));
+    }
     let saved = app.library.save(None, new, file, Shelf::Library).await?;
     Ok((StatusCode::CREATED, Json(card_of(&app, &saved.item).await)))
 }
@@ -169,7 +208,11 @@ async fn read(State(app): State<App>, Path(id): Path<String>) -> Reply<Json<Valu
         alike.push(card);
     }
     value["note"] = json!(item.note);
-    value["text"] = json!(item.body.as_ref().or(item.page_text.as_ref()));
+    value["text"] = json!(item.reading());
+    value["sheets"] = json!(app.library.sheets(&item).await?);
+    value["snapshot_at"] = json!(item.snapshot_at);
+    value["highlights"] = json!(app.library.highlights(&item).await?);
+    value["collections"] = json!(app.library.collections_of(&item).await?);
     value["lines"] = json!(app.library.lines(&item).await?);
     value["colors"] = json!(app.library.colors(&item).await?);
     let described = app.library.described(&item).await?;
@@ -234,7 +277,193 @@ async fn send(path: PathBuf, kind: String, cache: &'static str) -> Reply<Respons
 async fn original(State(app): State<App>, Path(id): Path<String>) -> Reply<Response> {
     let item = app.library.item(&id).await?;
     let path = app.library.original(&item).await?;
-    send(path, item.media_type.unwrap_or_default(), "private, max-age=3600").await
+    let name = item.file_name().unwrap_or("file").to_owned();
+    let kind = item.media_type.unwrap_or_default();
+    let mut response = send(path, kind.clone(), "private, max-age=3600").await?;
+    if !kind.starts_with("image/") {
+        // A saved file must never run as a page of Cerebri.
+        let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        let name = name.replace('+', "%20");
+        let save = format!("attachment; filename*=UTF-8''{name}");
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_TYPE, "application/octet-stream".parse().expect("valid"));
+        headers.insert(header::CONTENT_DISPOSITION, save.parse().expect("percent-encoded"));
+    }
+    Ok(response)
+}
+
+fn picture(bytes: Vec<u8>, kind: String) -> Response {
+    let headers =
+        [(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "private, max-age=3600".into())];
+    (headers, bytes).into_response()
+}
+
+/// An image in a form every browser shows.
+async fn view(State(app): State<App>, Path(id): Path<String>) -> Reply<Response> {
+    let item = app.library.item(&id).await?;
+    if item.kind != Kind::Image {
+        return Err(Failure::not_found());
+    }
+    let (bytes, kind) = app.library.view(&item).await?;
+    Ok(picture(bytes, kind))
+}
+
+/// A page from somewhere else. It may show what it carries and nothing more:
+/// no scripts, no requests, and an origin of its own.
+const SEALED: &str = "default-src 'none'; img-src data:; font-src data:; \
+    style-src 'unsafe-inline' data:; form-action 'none'; base-uri 'none'; \
+    frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox";
+
+async fn snapshot(State(app): State<App>, Path(id): Path<String>) -> Reply<Response> {
+    let html = app.library.snapshot(&app.library.item(&id).await?).await?;
+    let headers = [
+        (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+        (header::CONTENT_SECURITY_POLICY, SEALED),
+    ];
+    Ok((headers, html).into_response())
+}
+
+async fn page(
+    State(app): State<App>,
+    Path((id, number)): Path<(String, u32)>,
+) -> Reply<Json<Value>> {
+    let item = app.library.item(&id).await?;
+    Ok(Json(json!(app.library.sheet_lines(&item, number).await?)))
+}
+
+#[derive(Deserialize)]
+struct Width {
+    width: u32,
+}
+
+async fn page_image(
+    State(app): State<App>,
+    Path((id, number)): Path<(String, u32)>,
+    Query(q): Query<Width>,
+) -> Reply<Response> {
+    let item = app.library.item(&id).await?;
+    Ok(picture(app.library.sheet_image(&item, number, q.width).await?, "image/png".into()))
+}
+
+async fn highlight(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(new): Json<NewHighlight>,
+) -> Reply<(StatusCode, Json<Value>)> {
+    Ok((StatusCode::CREATED, Json(json!(app.library.highlight(&id, new).await?))))
+}
+
+async fn highlights(State(app): State<App>) -> Reply<Json<Value>> {
+    let mut out = Vec::new();
+    for marked in app.library.all_highlights().await? {
+        let mut value = json!(marked.highlight);
+        value["item"] = card_of(&app, &marked.item).await;
+        out.push(value);
+    }
+    Ok(Json(json!(out)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HighlightChange {
+    color: Option<String>,
+    note: Option<String>,
+}
+
+async fn change_highlight(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(change): Json<HighlightChange>,
+) -> Reply<StatusCode> {
+    app.library.change_highlight(&id, change.color, change.note).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_highlight(State(app): State<App>, Path(id): Path<String>) -> Reply<StatusCode> {
+    app.library.remove_highlight(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn collections(State(app): State<App>) -> Reply<Json<Value>> {
+    Ok(Json(json!(app.library.collections().await?)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollectionChange {
+    name: Option<String>,
+    query: Option<String>,
+}
+
+async fn create_collection(
+    State(app): State<App>,
+    Json(new): Json<CollectionChange>,
+) -> Reply<(StatusCode, Json<Value>)> {
+    let name = new.name.unwrap_or_default();
+    let made = app.library.create_collection(&name, new.query.as_deref()).await?;
+    Ok((StatusCode::CREATED, Json(json!(made))))
+}
+
+async fn change_collection(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(new): Json<CollectionChange>,
+) -> Reply<StatusCode> {
+    app.library.change_collection(&id, new.name.as_deref(), new.query.as_deref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_collection(State(app): State<App>, Path(id): Path<String>) -> Reply<StatusCode> {
+    app.library.remove_collection(&id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Many {
+    ids: Vec<String>,
+    action: Bulk,
+}
+
+async fn bulk(State(app): State<App>, Json(many): Json<Many>) -> Reply<StatusCode> {
+    app.library.bulk(&many.ids, &many.action).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn clients(State(app): State<App>) -> Reply<Json<Value>> {
+    Ok(Json(json!(app.library.clients().await?)))
+}
+
+async fn import(State(app): State<App>, body: String) -> Reply<Json<Value>> {
+    Ok(Json(json!(app.library.import(&body).await?)))
+}
+
+/// Asks with the system's own dialog, since a page cannot name a folder.
+/// `None` if the user changed their mind.
+async fn choose_folder(prompt: &str) -> Reply<Option<PathBuf>> {
+    let script =
+        "on run a\nactivate\nPOSIX path of (choose folder with prompt (item 1 of a))\nend run";
+    let chosen = tokio::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script, prompt])
+        .output()
+        .await?;
+    let path = String::from_utf8_lossy(&chosen.stdout).trim().to_owned();
+    Ok((chosen.status.success() && !path.is_empty()).then(|| path.into()))
+}
+
+async fn export(State(app): State<App>) -> Reply<Response> {
+    let Some(folder) = choose_folder("Where should the export go?").await? else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    Ok(Json(json!(app.library.export(&folder).await?)).into_response())
+}
+
+async fn back_up(State(app): State<App>) -> Reply<Response> {
+    let Some(folder) = choose_folder("Where should the backup go? Another disk is best.").await?
+    else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    Ok(Json(json!(app.library.back_up(&folder).await?)).into_response())
 }
 
 async fn thumbnail(State(app): State<App>, Path(id): Path<String>) -> Reply<Response> {
@@ -316,10 +545,12 @@ async fn tags(State(app): State<App>) -> Reply<Json<Value>> {
 struct Rename {
     from: String,
     to: String,
+    #[serde(default)]
+    merge: bool,
 }
 
 async fn rename_tag(State(app): State<App>, Json(r): Json<Rename>) -> Reply<StatusCode> {
-    app.library.rename_tag(&r.from, &r.to).await?;
+    app.library.rename_tag(&r.from, &r.to, r.merge).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

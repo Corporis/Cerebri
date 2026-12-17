@@ -16,8 +16,8 @@ id = "SAVE-IMAGE-001"
 title = "Save an image by upload, drop or paste; the original bytes never change"
 approach = "rewrite"
 phase = "B"
-status = "partial"
-note = "No HEIC yet."
+status = "done"
+note = "HEIC is kept as it is and shown as PNG."
 
 [[feature]]
 id = "SAVE-LINK-001"
@@ -38,7 +38,7 @@ id = "SAVE-PDF-001"
 title = "Save a PDF; its text is searchable"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-ONCE-001"
@@ -59,15 +59,14 @@ id = "SAVE-DUP-001"
 title = "Saving a URL that already exists offers the existing item"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "SAVE-INBOX-001"
 title = "Inbox shows each step apart: saved, archived, text read, organised; failures can be retried"
 approach = "new"
 phase = "B"
-status = "partial"
-note = "Archived and organised come with phases F and C."
+status = "done"
 
 # --- Text recognition -------------------------------------------------------
 
@@ -129,8 +128,7 @@ id = "FIND-FILTER-001"
 title = "Filter by kind, date, source, folder and tag"
 approach = "rewrite"
 phase = "B"
-status = "partial"
-note = "No source or folder filter in the interface yet."
+status = "done"
 
 [[feature]]
 id = "FIND-SENTENCE-001"
@@ -161,8 +159,7 @@ id = "INDEX-STAGES-001"
 title = "Each stage is a stored job that can be retried, cancelled and run again"
 approach = "rewrite"
 phase = "B"
-status = "partial"
-note = "Cancelling, and running a finished stage again, have no button yet."
+status = "done"
 
 [[feature]]
 id = "INDEX-HASH-001"
@@ -296,7 +293,7 @@ id = "AGENT-SUMMARY-001"
 title = "Summaries of articles, PDFs and notes"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "AGENT-WORK-001"
@@ -342,16 +339,14 @@ id = "API-V1-001"
 title = "Versioned public HTTP API with scoped, revocable tokens"
 approach = "rewrite"
 phase = "B"
-status = "partial"
-note = "Originals, suggestions and tasks answer 404 until phase C."
+status = "done"
 
 [[feature]]
 id = "CLI-001"
 title = "Command line: add, search, get, status, export, mcp"
 approach = "rewrite"
 phase = "C"
-status = "partial"
-note = "export comes with phase F."
+status = "done"
 
 [[feature]]
 id = "OCULI-001"
@@ -403,7 +398,8 @@ id = "ARCHIVE-PAGE-001"
 title = "Keep readable text and a one-file snapshot of a page"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
+note = "What a page builds with scripts is missing from the snapshot; a SingleFile upload keeps it."
 
 [[feature]]
 id = "ARCHIVE-DYNAMIC-001"
@@ -418,7 +414,8 @@ id = "ARCHIVE-SINGLEFILE-001"
 title = "Accept a SingleFile HTML upload"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "partial"
+note = "By upload or by dropping the file. Tested with made-up files, not yet with the extension itself."
 
 [[feature]]
 id = "ARCHIVE-VIDEO-001"
@@ -432,28 +429,29 @@ id = "ARCHIVE-BROKEN-001"
 title = "List links that failed, with retry"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
+note = "In the Inbox, under Needs attention."
 
 [[feature]]
 id = "READ-VIEW-001"
 title = "Reader with text and snapshot views"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "READ-MARK-001"
 title = "Highlights in several colours with notes; found by surrounding text, so re-archiving keeps them"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "READ-PDF-001"
 title = "PDF reading and highlights"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 # --- Organising -------------------------------------------------------------
 
@@ -462,8 +460,7 @@ id = "ORG-TAG-001"
 title = "Tags: add, remove, rename, merge"
 approach = "rewrite"
 phase = "B"
-status = "partial"
-note = "Renaming has no button yet. Merging waits for phase F."
+status = "done"
 
 [[feature]]
 id = "ORG-NOTE-001"
@@ -477,28 +474,28 @@ id = "ORG-COLLECTION-001"
 title = "Collections; one item can be in several"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-SMART-001"
 title = "Smart collections from a saved search"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-ARCHIVE-001"
 title = "Hide an item from the library and keep it searchable"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-BULK-001"
 title = "Select several items and act on them"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "ORG-TRASH-001"
@@ -521,21 +518,22 @@ id = "DATA-EXPORT-001"
 title = "Export everything: original files, and metadata as JSON and Markdown"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "DATA-IMPORT-001"
 title = "Import browser bookmarks (HTML) and a Karakeep export"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "partial"
+note = "The Karakeep file is read by its public field names. Not yet tried with a real export."
 
 [[feature]]
 id = "DATA-BACKUP-001"
 title = "Backup that is checked by restoring it"
 approach = "rewrite"
 phase = "F"
-status = "todo"
+status = "done"
 
 [[feature]]
 id = "DATA-REBUILD-001"

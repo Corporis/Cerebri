@@ -12,13 +12,15 @@ pub struct Failure {
     code: &'static str,
     message: String,
     retry: bool,
+    /// The item it is about.
+    id: Option<String>,
 }
 
 pub type Reply<T> = Result<T, Failure>;
 
 impl Failure {
     fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
-        Failure { status, code, message: message.into(), retry: false }
+        Failure { status, code, message: message.into(), retry: false, id: None }
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -46,6 +48,11 @@ impl Failure {
 
     pub fn not_found() -> Self {
         Self::new(StatusCode::NOT_FOUND, "not_found", "There is no such thing.")
+    }
+
+    pub fn already_saved(id: &str) -> Self {
+        let message = "This address is already in your library.";
+        Failure { id: Some(id.into()), ..Self::new(StatusCode::CONFLICT, "already_saved", message) }
     }
 
     fn internal(error: &dyn std::fmt::Display) -> Self {
@@ -82,7 +89,7 @@ impl From<Error> for Failure {
             Error::Unsupported => Self::new(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "type_unsupported",
-                "Only PNG, JPEG, WebP, GIF and TIFF images can be saved for now.",
+                "The content of the file does not fit its kind.",
             ),
             Error::Refused(code @ "images_off", why) => Self::new(StatusCode::FORBIDDEN, code, why),
             Error::Refused(code, why) => Failure {
@@ -111,9 +118,12 @@ impl From<std::io::Error> for Failure {
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        let body = json!({
+        let mut body = json!({
             "error": { "code": self.code, "message": self.message, "retry": self.retry }
         });
+        if let Some(id) = self.id {
+            body["error"]["item_id"] = json!(id);
+        }
         (self.status, Json(body)).into_response()
     }
 }

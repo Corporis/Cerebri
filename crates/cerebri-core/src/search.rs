@@ -47,8 +47,6 @@ pub struct Filter {
     /// A folder of the library and everything in it.
     pub folder: Option<String>,
     pub collection: Option<String>,
-    /// Items from one publication, by the work's id.
-    pub work: Option<String>,
     /// For agents and other clients: without what is kept from them.
     pub shared_only: bool,
 }
@@ -215,13 +213,6 @@ impl Library {
                     sql.push_bind(&collection.id).push(")");
                 }
             }
-        }
-        if let Some(work) = &filter.work {
-            sql.push(
-                " AND i.id IN (SELECT p.item_id FROM provenances p
-                   JOIN works w ON w.id = p.work_id WHERE w.uid = ",
-            );
-            sql.push_bind(work).push(")");
         }
         if filter.daily_only {
             sql.push(" AND o.path LIKE 'Daily captures/%'");

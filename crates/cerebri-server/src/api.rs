@@ -302,7 +302,7 @@ async fn read(
     value["untrusted"]["text_in_image"] = json!(item.image_text);
     value["untrusted"]["text"] = json!(item.reading());
     value["untrusted"]["highlights"] = json!(app.library.highlights(&item).await?);
-    value["untrusted"]["provenance"] = json!(app.library.provenance(&item).await?);
+    value["untrusted"]["source"] = json!(item.source());
     Ok(Json(value))
 }
 

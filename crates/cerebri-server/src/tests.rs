@@ -28,22 +28,14 @@ async fn start(folder: &Path) -> Service {
 
 /// With Zotero's local API somewhere else.
 async fn start_with(folder: &Path, zotero: Option<url::Url>) -> Service {
-    start_with_crossref(folder, zotero, None).await
-}
-
-/// And Crossref.
-async fn start_with_crossref(
-    folder: &Path,
-    zotero: Option<url::Url>,
-    crossref: Option<&str>,
-) -> Service {
-    // Tests never reach the real Crossref.
-    let fetcher =
-        Fetcher::unguarded().with_crossref(crossref.unwrap_or("http://127.0.0.1:9/works/"));
-    let library =
-        Library::open(&folder.join("files"), &folder.join("data"), cerebri_ocr::system(), fetcher)
-            .await
-            .unwrap();
+    let library = Library::open(
+        &folder.join("files"),
+        &folder.join("data"),
+        cerebri_ocr::system(),
+        Fetcher::unguarded(),
+    )
+    .await
+    .unwrap();
     let library = Arc::new(library);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -202,31 +194,30 @@ async fn a_capture_keeps_where_it_came_from() {
     );
     let item = read(&page).await;
     keep("Item", "with-source", &item);
-    let found = &item["untrusted"]["provenance"];
-    assert_eq!(
-        (&found["level"], &found["by"], &found["confirmed"]),
-        (&json!("captured"), &json!("client"), &json!(false))
-    );
+    let found = &item["untrusted"]["source"];
+    assert_eq!(found["url"], "https://example.org/paper");
+    assert_eq!(found["observed_by"]["url"], "app_script");
     assert_eq!(found["open_url"], "https://example.org/paper#:~:text=the-,attention%20is%20all");
-    assert_eq!(found["work"], Value::Null);
 
     let reader = with_source(
         "from-a-reader",
         json!({
-            "document": "zotero://open-pdf/library/items/ABCD1234",
+            "document": "file:///Users/someone/Papers/attention.pdf",
             "page": 3,
             "observed_by": { "document": "accessibility", "page": "app_script" },
+            "extra": { "doi": "10.5555/3295222.3295349" },
         }),
     );
-    let found = &read(&reader).await["untrusted"]["provenance"];
-    assert_eq!((&found["level"], &found["page"]), (&json!("captured"), &json!(3)));
-    assert_eq!(found["open_url"], "zotero://open-pdf/library/items/ABCD1234?page=4");
+    let found = &read(&reader).await["untrusted"]["source"];
+    assert_eq!(
+        (&found["document"], &found["page"]),
+        (&json!("file:///Users/someone/Papers/attention.pdf"), &json!(3))
+    );
+    assert_eq!(found["extra"]["doi"], "10.5555/3295222.3295349");
+    assert_eq!(found["open_url"], "file:///Users/someone/Papers/attention.pdf");
 
-    // A client that does not say how it saw the address only hints at it.
-    let hinted = with_source("hinted-only", json!({ "url": "https://example.org/other" }));
-    assert_eq!(read(&hinted).await["untrusted"]["provenance"]["level"], "matched");
     let nothing = read(&capture("nothing-said", EVENING)).await;
-    assert_eq!(nothing["untrusted"]["provenance"], Value::Null);
+    assert_eq!(nothing["untrusted"]["source"], Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -489,74 +480,6 @@ async fn a_link_is_saved_first_and_read_later() {
     assert_eq!(status["stages"][0]["state"], "failed");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn pages_of_one_paper_share_its_work() {
-    let folder = TempDir::new().unwrap();
-    let service = start(folder.path()).await;
-    let token = service.token(&[Scope::ItemsWrite, Scope::ItemsRead]).await;
-    const PAPER: &str = r#"<title>A paper</title>
-        <meta name="citation_title" content="Attention Is All You Need">
-        <meta name="citation_author" content="Vaswani, Ashish">
-        <meta name="citation_publication_date" content="2017/06/12">
-        <meta name="citation_doi" content="10.5555/3295222.3295349">"#;
-    let site = axum::Router::new()
-        .route("/abstract", axum::routing::get(async || axum::response::Html(PAPER)))
-        .route("/full", axum::routing::get(async || axum::response::Html(PAPER)))
-        .route("/blog", axum::routing::get(async || axum::response::Html("<title>Notes</title>")));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
-    let address = |path: &str| format!("http://127.0.0.1:{port}{path}");
-
-    let link = |key: &str, path: &str| {
-        let mut item = capture(key, EVENING);
-        item["kind"] = json!("link");
-        item["source"]["url"] = json!(address(path));
-        item
-    };
-    let shot = |key: &str, url: String| {
-        let mut item = capture(key, EVENING);
-        item["source"]["url"] = json!(url);
-        item["source"]["observed_by"] = json!({ "url": "app_script" });
-        item
-    };
-    let mut ids = Vec::new();
-    for (item, file) in [
-        (link("abstract-page", "/abstract"), None),
-        (link("full-text-page", "/full"), None),
-        (shot("shot-of-the-paper", address("/abstract")), Some(MIXED)),
-        (shot("shot-of-a-blog", address("/blog")), Some(MIXED)),
-        (shot("shot-of-arxiv", "https://arxiv.org/abs/1706.03762v7".into()), Some(MIXED)),
-    ] {
-        let saved = body(service.send(&token, &item, file).await).await;
-        ids.push(saved["id"].as_str().unwrap().to_owned());
-    }
-    service.finish_jobs().await;
-    let mut found = Vec::new();
-    for id in &ids {
-        let item = body(service.get(&token, &format!("/items/{id}")).await).await;
-        found.push(item["untrusted"]["provenance"].clone());
-    }
-
-    let work = &found[0]["work"];
-    assert_eq!(work["doi"], "10.5555/3295222.3295349");
-    assert_eq!(
-        (&work["title"], &work["year"]),
-        (&json!("Attention Is All You Need"), &json!(2017))
-    );
-    assert_eq!(work["authors"], json!(["Vaswani, Ashish"]));
-    assert_eq!((&found[0]["level"], &found[0]["by"]), (&json!("matched"), &json!("page_meta")));
-    assert_eq!(found[1]["work"]["id"], work["id"]);
-    assert_eq!(found[2]["work"]["id"], work["id"]);
-    // A page that names no paper leaves the capture as the client saw it.
-    assert_eq!((&found[3]["level"], &found[3]["work"]), (&json!("captured"), &Value::Null));
-    // arXiv is known from the address, without a fetch.
-    assert_eq!(found[4]["work"]["arxiv"], "1706.03762");
-    let status = body(service.get(&token, &format!("/items/{}/status", ids[3])).await).await;
-    let source = status["stages"].as_array().unwrap().iter().find(|s| s["stage"] == "source");
-    assert_eq!(source.unwrap()["state"], "skipped");
-}
-
 /// Zotero's local API as it answered on a Mac with Zotero 10, cut down.
 fn zotero_site() -> axum::Router {
     use axum::extract::Path as Key;
@@ -605,7 +528,9 @@ fn zotero_site() -> axum::Router {
         .route(
             "/api/users/0/items/{key}",
             axum::routing::get(async move |Key(key): Key<String>| match items.get(&key) {
-                Some(data) => Ok(axum::Json(json!({ "key": key, "data": data }))),
+                Some(data) => Ok(axum::Json(json!({ "key": key, "data": data, "links": {
+                    "enclosure": { "href": format!("file:///Users/someone/Zotero/storage/{key}/Lee%20-%202020.pdf"),
+                        "type": "application/pdf" } } }))),
                 None => Err(StatusCode::NOT_FOUND),
             }),
         )
@@ -640,77 +565,45 @@ async fn zotero_annotations_come_in_once_with_their_paper() {
         (highlight.note.as_deref(), highlight.tags()),
         (Some("Key claim"), vec!["review".to_owned()])
     );
-    let found = service.library.provenance(highlight).await.unwrap().unwrap();
+    let found = highlight.source().unwrap();
     assert_eq!(
-        (found.level, found.by.as_str(), found.page),
-        (cerebri_core::Level::Synced, "zotero", Some(9))
+        found.document.as_deref(),
+        Some("file:///Users/someone/Zotero/storage/ATTACH01/Lee%20-%202020.pdf")
     );
-    assert_eq!(
-        found.open_url.as_deref(),
-        Some("zotero://open-pdf/library/items/ATTACH01?annotation=HIGHLT01&page=10")
-    );
-    let work = found.work.unwrap();
-    assert_eq!(
-        (work.doi.as_deref(), work.zotero_key.as_deref()),
-        (Some("10.1021/acs.chemrev.0c00001"), Some("PAPER001"))
-    );
-    assert_eq!(work.authors, ["Lee, Ana", "Polymer Consortium"]);
-    assert_eq!((work.title.as_deref(), work.year), (Some("Antifouling polymers"), Some(2020)));
-    // Zotero said what it is; the publisher's page is not fetched for it.
-    let stages = service.library.jobs(highlight).await.unwrap();
-    assert!(stages.iter().all(|s| s.stage != cerebri_core::Stage::Source), "{stages:?}");
+    assert_eq!((found.page, found.open_url.as_deref()), (Some(9), found.document.as_deref()));
+    assert_eq!(found.url.as_deref(), Some("https://pubs.acs.org/doi/10.1021/acs.chemrev.0c00001"));
+    // Everything Zotero said, for agents, as it said it.
+    let zotero = &found.extra.unwrap()["zotero"];
+    assert_eq!(zotero["item"]["DOI"], "10.1021/ACS.CHEMREV.0C00001");
+    assert_eq!(zotero["item"]["creators"][0]["lastName"], "Lee");
+    assert_eq!(zotero["annotation"]["key"], "HIGHLT01");
 
-    // A note without a paper above it keeps its place, and no work.
+    // A note on a PDF with nothing above it still has its file.
     let note = page.hits.iter().find(|h| h.item.body.as_deref() == Some("Read the methods again"));
-    let found = service.library.provenance(&note.unwrap().item).await.unwrap().unwrap();
-    assert_eq!((found.level, found.work), (cerebri_core::Level::Synced, None));
-}
+    let found = note.unwrap().item.source().unwrap();
+    assert!(found.document.unwrap().contains("/ATTACH02/"));
+    assert!(found.extra.unwrap()["zotero"].get("item").is_none());
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_paper_lists_its_items_and_its_metadata() {
-    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let zotero = format!("http://{}/api/users/0/", site.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(site, zotero_site()).await.unwrap() });
-    let folder = TempDir::new().unwrap();
-    let service = start_with(folder.path(), Some(url::Url::parse(&zotero).unwrap())).await;
+    // An app named as a source is never opened.
     let token = service.token(&[Scope::ItemsWrite]).await;
-    let cookie = service.cookie().await;
-    let app = |path: &str| format!("{}/app{path}", service.base);
-    service.http.post(app("/zotero/sync")).header("cookie", &cookie).send().await.unwrap();
-    // A capture of the same paper's page, by its address alone.
-    let mut shot = capture("shot-of-the-paper", EVENING);
-    shot["source"]["url"] = json!("https://doi.org/10.1021/acs.chemrev.0c00001");
-    shot["source"]["observed_by"] = json!({ "url": "app_script" });
-    service.send(&token, &shot, Some(MIXED)).await;
-    // And one that names an app as where it came from.
     let mut odd = capture("names-an-app", EVENING);
     odd["source"]["document"] = json!("file:///Applications/Calculator.app");
     let odd = body(service.send(&token, &odd, Some(MIXED)).await).await;
-    service.finish_jobs().await;
-
-    let works =
-        body(service.http.get(app("/works")).header("cookie", &cookie).send().await.unwrap()).await;
-    assert_eq!(works.as_array().unwrap().len(), 1, "{works}");
-    assert_eq!(works[0]["items"], 2);
-    assert_eq!(works[0]["csl"]["DOI"], "10.1021/acs.chemrev.0c00001");
-    assert_eq!(works[0]["csl"]["author"][0], json!({ "family": "Lee", "given": "Ana" }));
-    let id = works[0]["work"]["id"].as_str().unwrap();
-    let items = app(&format!("/items?work={id}"));
-    let items = body(service.http.get(items).header("cookie", &cookie).send().await.unwrap()).await;
-    assert_eq!(items["items"].as_array().unwrap().len(), 2);
-
-    let one = items["items"][0]["id"].as_str().unwrap();
-    let read = service.http.get(app(&format!("/items/{one}"))).header("cookie", &cookie);
-    assert_eq!(body(read.send().await.unwrap()).await["provenance"]["work"]["id"], id);
     let odd = odd["id"].as_str().unwrap();
-    let opened =
-        service.http.post(app(&format!("/items/{odd}/open-source"))).header("cookie", &cookie);
-    assert_eq!(opened.send().await.unwrap().status(), StatusCode::NOT_FOUND);
+    let opened = format!("{}/app/items/{odd}/open-source", service.base);
+    let opened = service.http.post(opened).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(opened.status(), StatusCode::NOT_FOUND);
 
     let exported = service.library.export(folder.path()).await.unwrap();
     let library = std::fs::read(exported.folder.join("library.json")).unwrap();
     let library: Value = serde_json::from_slice(&library).unwrap();
-    assert_eq!(library["works"][0]["DOI"], "10.1021/acs.chemrev.0c00001");
+    let sources: Vec<&Value> =
+        library["items"].as_array().unwrap().iter().map(|i| &i["source"]).collect();
+    assert!(
+        sources
+            .iter()
+            .any(|s| s["extra"]["zotero"]["item"]["DOI"] == "10.1021/ACS.CHEMREV.0C00001")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -724,47 +617,6 @@ async fn only_the_signed_in_page_asks_where_a_paste_came_from() {
     let answer = body(service.http.get(&url).header("cookie", &cookie).send().await.unwrap()).await;
     // What it holds depends on this Mac's pasteboard; its shape does not.
     assert!(answer.as_object().unwrap().contains_key("source"));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_doi_alone_gets_its_title_from_crossref() {
-    use axum::extract::Path as Doi;
-    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-    let seen = asked.clone();
-    let crossref = axum::Router::new().route(
-        "/works/{*doi}",
-        axum::routing::get(async move |Doi(doi): Doi<String>| {
-            seen.lock().unwrap().push(doi.clone());
-            axum::Json(json!({ "message": { "DOI": doi, "title": ["Antifouling polymers"],
-                "author": [{ "given": "Ana", "family": "Lee" }],
-                "issued": { "date-parts": [[2020, 3]] } } }))
-        }),
-    );
-    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}/works/", site.local_addr().unwrap());
-    tokio::spawn(async move { axum::serve(site, crossref).await.unwrap() });
-    let folder = TempDir::new().unwrap();
-    let service = start_with_crossref(folder.path(), None, Some(&base)).await;
-    let token = service.token(&[Scope::ItemsWrite, Scope::ItemsRead]).await;
-
-    let shot = |key: &str| {
-        let mut item = capture(key, EVENING);
-        item["source"]["url"] = json!("https://doi.org/10.1021/acs.chemrev.0c00001");
-        item["source"]["observed_by"] = json!({ "url": "app_script" });
-        item
-    };
-    let first = body(service.send(&token, &shot("first-shot"), Some(MIXED)).await).await;
-    service.finish_jobs().await;
-    service.send(&token, &shot("second-shot"), Some(MIXED)).await;
-    service.finish_jobs().await;
-
-    let id = first["id"].as_str().unwrap();
-    let work = &body(service.get(&token, &format!("/items/{id}")).await).await["untrusted"]["provenance"]
-        ["work"];
-    assert_eq!((&work["title"], &work["year"]), (&json!("Antifouling polymers"), &json!(2020)));
-    assert_eq!(work["authors"], json!(["Lee, Ana"]));
-    // Asked once: the second capture found the work complete.
-    assert_eq!(*asked.lock().unwrap(), ["10.1021/acs.chemrev.0c00001"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -27,13 +27,19 @@ async fn the_users_zotero_comes_in_once() {
 
     let filter = Filter { kind: Some(Kind::Text), ..Filter::default() };
     let page = library.find(&filter, 0, 100).await.unwrap();
-    let (mut with_work, mut with_doi) = (0, 0);
+    let (mut with_file, mut with_doi) = (0, 0);
     for hit in &page.hits {
-        let provenance = library.provenance(&hit.item).await.unwrap().unwrap();
-        assert_eq!(provenance.level, cerebri_core::Level::Synced);
-        assert!(provenance.open_url.unwrap().starts_with("zotero://open-pdf/library/items/"));
-        with_work += usize::from(provenance.work.is_some());
-        with_doi += usize::from(provenance.work.is_some_and(|w| w.doi.is_some()));
+        let source = hit.item.source().unwrap();
+        with_file += usize::from(source.document.is_some_and(|d| d.starts_with("file://")));
+        let doi = source
+            .extra
+            .as_ref()
+            .and_then(|e| e.pointer("/zotero/item/DOI"))
+            .and_then(|d| d.as_str());
+        with_doi += usize::from(doi.is_some_and(|d| !d.is_empty()));
     }
-    println!("of {} read back: {with_work} with a work, {with_doi} with a DOI", page.hits.len());
+    println!(
+        "of {} read back: {with_file} with their PDF, {with_doi} with a DOI in extra",
+        page.hits.len()
+    );
 }

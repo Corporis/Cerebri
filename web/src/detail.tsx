@@ -430,14 +430,17 @@ export function Detail(props: {
             </Part>
           )}
 
-          {(item.provenance || item.url || item.folder || item.application || item.window_title) && (
+          {(item.source || item.url || item.folder || item.application || item.window_title) && (
           <Part
             title="Source"
             action={item.file_name && <Reveal id={id} label="Show the file in Finder" />}
           >
             <div className="space-y-0.5 text-note break-words">
-              {item.provenance && <SourceFacts id={id} p={item.provenance} />}
-              {item.url && <p className="line-clamp-3 break-all">{item.url}</p>}
+              {item.source ? (
+                <SourceFacts id={id} source={item.source} />
+              ) : (
+                item.url && <p className="line-clamp-3 break-all">{item.url}</p>
+              )}
               {item.application && <p>{item.application}</p>}
               {item.window_title && <p>{item.window_title}</p>}
               {item.folder && <p>{item.folder}</p>}

@@ -306,10 +306,7 @@ impl Library {
                 "note": item.note, "text": item.body, "url": item.url, "tags": item.tags(),
                 "captured_at": item.captured_at, "saved_at": item.saved_at, "client": item.client,
                 "application": item.application, "window_title": item.window_title, "device": item.device,
-                "source": { "document": item.document, "page": item.page,
-                    "anchor": item.anchor.as_deref().and_then(|a| serde_json::from_str::<Value>(a).ok()),
-                    "observed_by": item.observed_by.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()) },
-                "provenance": self.provenance(&item).await?,
+                "source": item.source(),
                 "archived": item.archived, "trashed_at": item.trashed_at, "private": item.private,
                 "sha256": item.sha256, "media_type": item.media_type,
                 "page": { "title": item.page_title, "description": item.page_description,
@@ -347,7 +344,6 @@ impl Library {
         let all = json!({
             "format": "cerebri-export", "version": 1, "exported_at": rfc3339(OffsetDateTime::now_utc()),
             "collections": self.collections().await?, "items": entries,
-            "works": self.works().await?.iter().map(|w| w.work.csl()).collect::<Vec<_>>(),
         });
         fs::write(
             folder.join("library.json"),

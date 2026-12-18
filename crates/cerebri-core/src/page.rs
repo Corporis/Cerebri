@@ -9,8 +9,6 @@ use reqwest::{Client, Response, StatusCode, redirect};
 use scraper::{ElementRef, Html, Node, Selector};
 use url::{Host, Url};
 
-use crate::citation::{self, Citation};
-
 const MAX_PAGE: usize = 10 << 20;
 const MAX_IMAGE: usize = 20 << 20;
 pub(crate) const MAX_TEXT: usize = 1_000_000;
@@ -31,8 +29,6 @@ pub struct Page {
     pub site: Option<String>,
     pub image: Option<Url>,
     pub text: String,
-    /// The publication it shows, if it says.
-    pub citation: Citation,
 }
 
 /// Saved links come from anywhere, so they must not reach into the user's
@@ -103,8 +99,6 @@ fn allowed(url: &Url) -> bool {
 pub struct Fetcher {
     client: Client,
     private: bool,
-    /// Where DOIs are looked up (crossref.rs).
-    pub(crate) crossref: String,
 }
 
 impl Fetcher {
@@ -122,19 +116,13 @@ impl Fetcher {
             }))
             .build()
             .expect("the HTTP client starts");
-        Fetcher { client, private: false, crossref: crate::crossref::CROSSREF.into() }
+        Fetcher { client, private: false }
     }
 
     /// Reaches private addresses too. For tests with a server on this machine.
     pub fn unguarded() -> Self {
         let client = Self::builder().build().expect("the HTTP client starts");
-        Fetcher { client, private: true, crossref: crate::crossref::CROSSREF.into() }
-    }
-
-    /// Crossref somewhere else, such as a server in a test.
-    pub fn with_crossref(mut self, base: &str) -> Self {
-        self.crossref = base.into();
-        self
+        Fetcher { client, private: true }
     }
 
     fn builder() -> reqwest::ClientBuilder {
@@ -185,7 +173,6 @@ impl Fetcher {
             return Ok(Page {
                 final_url: url.to_string(),
                 text: cut(source, MAX_TEXT),
-                citation: citation::from_url(&url),
                 ..Page::default()
             });
         }
@@ -298,7 +285,6 @@ pub fn read(source: &str, url: &Url) -> Page {
             .or_else(|| url.host_str().map(|h| h.trim_start_matches("www.").to_owned())),
         image: meta(&["og:image", "twitter:image"]).and_then(|src| url.join(&src).ok()),
         text: cut(main.unwrap_or_default(), MAX_TEXT),
-        citation: citation::read(&html, url),
     }
 }
 

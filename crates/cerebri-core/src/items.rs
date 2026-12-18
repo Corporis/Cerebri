@@ -12,8 +12,8 @@ use url::Url;
 use crate::jobs::Stage;
 use crate::ocr::Line;
 use crate::picture::{Color, Lab};
-use crate::provenance::{self, Anchor, Observed};
 use crate::search::{ITEM_COLUMNS, reindex};
+use crate::source::{self, Anchor, Observed};
 use crate::understanding::queue_understanding;
 use crate::{Error, Library, Result, Upload, files, hex, millis, picture, random_hex, rfc3339};
 
@@ -77,6 +77,10 @@ pub struct NewSource {
     pub anchor: Option<Anchor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_by: Option<Observed>,
+    /// Whatever else the client knows of where it came from, such as Zotero's
+    /// fields for the paper. Kept as it came, for agents; not shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<serde_json::Value>,
 }
 
 impl NewSource {
@@ -94,6 +98,7 @@ impl NewSource {
             page: None,
             anchor: None,
             observed_by: None,
+            extra: None,
         }
     }
 }
@@ -148,6 +153,8 @@ pub struct Item {
     pub page: Option<i64>,
     pub anchor: Option<String>,
     pub observed_by: Option<String>,
+    /// The client's `extra`, as JSON.
+    pub extra: Option<String>,
     pub trashed_at: Option<String>,
     pub path: Option<String>,
     pub sha256: Option<String>,
@@ -285,7 +292,7 @@ fn check(new: &mut NewItem, media_type: Option<&str>) -> Result<()> {
         }
     }
     new.metadata.tags = clean_tags(&new.metadata.tags)?;
-    provenance::check(&mut new.source, new.kind)?;
+    source::check(&mut new.source, new.kind)?;
     match new.kind {
         Kind::Image | Kind::Pdf | Kind::File => {
             let Some(given) = media_type else { return wrong("this kind needs a file") };
@@ -381,7 +388,7 @@ impl Library {
         if let Some(file) = file.as_ref().filter(|f| f.media_type == "image/png")
             && let Ok(png) = std::fs::read(file.path())
         {
-            provenance::fill_from_png(&mut new.source, new.kind, &png);
+            source::fill_from_png(&mut new.source, new.kind, &png);
         }
         check(&mut new, file.as_ref().map(|f| f.media_type))?;
         if let (Some(sent), Some(file)) = (&new.sha256, &file)
@@ -419,8 +426,8 @@ impl Library {
         let row = sqlx::query(
             "INSERT INTO items (uid, kind, title, note, body, url, captured_at, captured_ms, day,
                saved_at, saved_ms, client, intent, application, window_title, device, document,
-               page, anchor, observed_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               page, anchor, observed_by, extra)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&uid)
         .bind(new.kind)
@@ -442,11 +449,11 @@ impl Library {
         .bind(new.source.page.map(i64::from))
         .bind(json(&new.source.anchor)?)
         .bind(json(&new.source.observed_by)?)
+        .bind(json(&new.source.extra)?)
         .execute(&mut *db)
         .await?
         .last_insert_rowid();
         set_tags(&mut db, row, &new.metadata.tags).await?;
-        provenance::first(&mut db, row, &new.source, new.kind).await?;
         if let Some(token) = token {
             sqlx::query(
                 "INSERT INTO requests (token_id, key, content_hash, item_id) VALUES (?, ?, ?, ?)",
@@ -458,13 +465,7 @@ impl Library {
             .execute(&mut *db)
             .await?;
         }
-        let mut stages = Stage::for_kind(new.kind, file.is_some()).to_vec();
-        // Not for an address Zotero gave: Zotero already said what it is.
-        let from_zotero = new.source.observed_by.as_ref().and_then(|o| o.url)
-            == Some(provenance::ObservedBy::Zotero);
-        if new.kind != Kind::Link && given(&new.source.url).is_some() && !from_zotero {
-            stages.push(Stage::Source);
-        }
+        let stages = Stage::for_kind(new.kind, file.is_some());
         for stage in stages {
             sqlx::query("INSERT INTO jobs (item_id, stage, updated_ms) VALUES (?, ?, ?)")
                 .bind(row)

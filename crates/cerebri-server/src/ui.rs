@@ -31,7 +31,6 @@ pub fn routes(app: App) -> Router<App> {
         .route("/items/{id}/thumbnail", get(thumbnail))
         .route("/items/{id}/reveal", post(reveal))
         .route("/items/{id}/open-source", post(open_source))
-        .route("/works", get(works))
         .route("/pasteboard-source", get(pasteboard_source))
         .route("/items/{id}/stages/{stage}", post(retry).delete(cancel))
         .route("/items/{id}/view", get(view))
@@ -144,7 +143,6 @@ struct Finding {
     archived: Option<bool>,
     folder: Option<String>,
     collection: Option<String>,
-    work: Option<String>,
     #[serde(default)]
     daily: bool,
     #[serde(default)]
@@ -166,7 +164,6 @@ async fn find(State(app): State<App>, Query(f): Query<Finding>) -> Reply<Json<Va
         archived: f.archived,
         folder: f.folder,
         collection: f.collection,
-        work: f.work,
         daily_only: f.daily,
         trashed: f.trashed,
         ..Filter::default()
@@ -218,7 +215,7 @@ async fn read(State(app): State<App>, Path(id): Path<String>) -> Reply<Json<Valu
     value["sheets"] = json!(app.library.sheets(&item).await?);
     value["snapshot_at"] = json!(item.snapshot_at);
     value["highlights"] = json!(app.library.highlights(&item).await?);
-    value["provenance"] = json!(app.library.provenance(&item).await?);
+    value["source"] = json!(item.source());
     value["collections"] = json!(app.library.collections_of(&item).await?);
     value["lines"] = json!(app.library.lines(&item).await?);
     value["colors"] = json!(app.library.colors(&item).await?);
@@ -498,7 +495,7 @@ async fn reveal(State(app): State<App>, Path(id): Path<String>) -> Reply<StatusC
 /// the reader the user chose. Only links Cerebri made from a checked source.
 async fn open_source(State(app): State<App>, Path(id): Path<String>) -> Reply<StatusCode> {
     let item = app.library.item(&id).await?;
-    let link = app.library.provenance(&item).await?.and_then(|p| p.open_url);
+    let link = item.source().and_then(|s| s.open_url);
     let link = link.and_then(|l| url::Url::parse(&l).ok());
     // A file could be an app or a script; only a PDF is opened.
     let is_pdf = |l: &url::Url| l.path().to_ascii_lowercase().ends_with(".pdf");
@@ -517,17 +514,6 @@ async fn open_source(State(app): State<App>, Path(id): Path<String>) -> Reply<St
 /// Where the thing being pasted came from, read off the pasteboard on this Mac.
 async fn pasteboard_source() -> Json<Value> {
     Json(json!({ "source": crate::pasteboard::source() }))
-}
-
-async fn works(State(app): State<App>) -> Reply<Json<Value>> {
-    let works: Vec<Value> = app
-        .library
-        .works()
-        .await?
-        .into_iter()
-        .map(|w| json!({ "work": w.work, "items": w.items, "csl": w.work.csl() }))
-        .collect();
-    Ok(Json(json!(works)))
 }
 
 async fn retry(

@@ -31,10 +31,7 @@ off. Oculi marks the difference with `source.intent`: `automatic` or `explicit`.
 
 A link has two stages instead of 2 to 5: `snapshot`, which keeps the page as one file
 (architecture.md), and before it `page`, which fetches it and keeps title,
-description, main text and preview image. Any other item whose source has an
-address also gets `source`, which looks for the publication behind it, and an
-item whose publication has only a DOI gets `details`, which asks Crossref for
-the rest (provenance.md).
+description, main text and preview image.
 
 Stages 2 to 5 run at once. Stage 6 waits for 5, because recognised text helps the
 model. Each stage updates the index in the transaction that stores its result, so
@@ -53,7 +50,7 @@ Seven groups, stored apart. Nothing in a lower group overwrites a higher one.
 | Group | Fields |
 |---|---|
 | User | title, notes, tags, highlights, annotations |
-| Source | client, application, window title, URL, file, page, words taken, how each was seen, capture time with offset, device, intent |
+| Source | client, application, window title, URL, file, page, words taken, how each was seen, extra, capture time with offset, device, intent |
 | Asset | media type, width, height, bytes, SHA-256, perceptual hash, colours, files |
 | Extracted | recognised lines with boxes, document text, language |
 | AI | see below |

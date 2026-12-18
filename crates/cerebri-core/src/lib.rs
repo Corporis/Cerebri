@@ -3,9 +3,7 @@
 
 mod access;
 mod agents;
-mod citation;
 mod collections;
-mod crossref;
 mod files;
 mod highlights;
 mod items;
@@ -13,10 +11,10 @@ mod jobs;
 pub mod ocr;
 pub mod page;
 pub mod picture;
-mod provenance;
 pub mod query;
 mod search;
 mod snapshot;
+mod source;
 pub mod text;
 mod transfer;
 mod understanding;
@@ -42,10 +40,8 @@ pub use items::{
     kind_of_name,
 };
 pub use jobs::{JobView, Stage, State};
-pub use provenance::{
-    Anchor, Level, Observed, ObservedBy, Provenance, Work, WorkCount, check as check_source,
-};
 pub use search::{Filter, Hit, MatchedIn, Page};
+pub use source::{Anchor, Observed, ObservedBy, Source, check as check_source};
 pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{
     Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Model, Question, Understanding,

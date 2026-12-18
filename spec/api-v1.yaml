@@ -620,7 +620,7 @@ components:
           description: |
             This and every field below only if the user turned them on. Each is
             what the client saw when it captured, never a guess; one it could
-            not see is left out. provenance.md says how Cerebri reads them.
+            not see is left out. Cerebri keeps them as they came (provenance.md).
           type: [string, 'null']
           maxLength: 200
         window_title: { type: [string, 'null'], maxLength: 1000 }
@@ -655,6 +655,12 @@ components:
             document: { $ref: '#/components/schemas/ObservedBy' }
             page: { $ref: '#/components/schemas/ObservedBy' }
             anchor: { $ref: '#/components/schemas/ObservedBy' }
+        extra:
+          description: |
+            Whatever else the client knows of where it came from, such as
+            Zotero's fields for the paper. Up to 200 KB as JSON. Kept as it
+            came and given back to agents; Cerebri does not read it.
+          type: [object, 'null']
 
     ObservedBy:
       description: |
@@ -702,7 +708,7 @@ components:
 
     StageName:
       type: string
-      enum: [page, hash, thumbnail, properties, text, understanding, text_embedding, related, snapshot, source, details]
+      enum: [page, hash, thumbnail, properties, text, understanding, text_embedding, related, snapshot]
     StageState:
       type: string
       enum: [waiting, running, done, failed, skipped, cancelled]
@@ -749,13 +755,10 @@ components:
               page:
                 description: Of a PDF, counted from 0.
                 type: [integer, 'null']
-        provenance:
-          description: |
-            Where Cerebri concludes it came from, kept apart from what the client
-            sent. Only when reading one item. Its titles and names come from
-            saved pages.
+        source:
+          description: Where it came from, as the client sent it. Only when reading one item.
           anyOf:
-            - { $ref: '#/components/schemas/Provenance' }
+            - { $ref: '#/components/schemas/Source' }
             - { type: 'null' }
 
     ItemSummary:
@@ -797,28 +800,10 @@ components:
                 - { $ref: '#/components/schemas/Result' }
                 - { type: 'null' }
 
-    Provenance:
-      description: provenance.md explains the levels and how each is reached.
+    Source:
       type: object
-      required: [level, by, confirmed]
+      required: [open_url]
       properties:
-        level:
-          description: |
-            `captured` seen by the client at capture; `synced` from Zotero;
-            `matched` found by Cerebri from what was seen; `guessed` inferred
-            from the content alone, and settled only once the user confirms it.
-          type: string
-          enum: [captured, synced, matched, guessed]
-        by:
-          description: What reached it, such as `client`, `page_meta`, `crossref`, `zotero` or `text_match`.
-          type: string
-        confirmed:
-          description: The user said it is right. A `guessed` one counts only then.
-          type: boolean
-        work:
-          anyOf:
-            - { $ref: '#/components/schemas/Work' }
-            - { type: 'null' }
         url: { type: [string, 'null'] }
         document: { type: [string, 'null'] }
         page:
@@ -828,24 +813,11 @@ components:
           anyOf:
             - { $ref: '#/components/schemas/Anchor' }
             - { type: 'null' }
+        observed_by: { type: [object, 'null'] }
+        extra: { type: [object, 'null'] }
         open_url:
-          description: Opens the original at this place, such as a text fragment link or `zotero://open-pdf`.
+          description: Opens the original, such as the file or the page at its words.
           type: [string, 'null']
-
-    Work:
-      description: One publication. Items of the same work share its id.
-      type: object
-      required: [id]
-      properties:
-        id: { $ref: '#/components/schemas/Id' }
-        doi: { type: [string, 'null'] }
-        arxiv: { type: [string, 'null'] }
-        title: { type: [string, 'null'] }
-        authors:
-          type: array
-          items: { type: string }
-        year: { type: [integer, 'null'] }
-        zotero_key: { type: [string, 'null'] }
 
     ItemPage:
       type: object

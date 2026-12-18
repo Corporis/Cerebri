@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
-  BookOpen,
   CalendarDays,
   File,
   FolderClosed,
@@ -24,12 +23,11 @@ import { type Adding, add, call, fromText, get, localDay, type Overview, pastedF
 import { ApprovalDialog, SentenceButton } from "./agents";
 import { Detail } from "./detail";
 import { Picked } from "./grid";
-import { PaperView, PapersView } from "./sources";
 import { BulkBar, CollectionDialog, CollectionView, HighlightsView, useCollections } from "./organize";
 import { Button, busy, Empty, IconButton, NoticeHost, size, useNotice } from "./parts";
 import { DailyView, type Filters, InboxView, LibraryView, Row, SearchView, SettingsView, TrashView } from "./views";
 
-const VIEWS = ["library", "inbox", "daily", "highlights", "papers", "archive", "collection", "trash", "settings"] as const;
+const VIEWS = ["library", "inbox", "daily", "highlights", "archive", "collection", "trash", "settings"] as const;
 type View = (typeof VIEWS)[number];
 
 /** The address holds the place: #/daily/2026-12-16, #/collection/4f… or #/library?item=…&mark=… */
@@ -152,7 +150,7 @@ function App() {
   const pulse = o && `${o.items}-${o.in_progress}-${o.needs_attention}-${o.for_agents}-${o.trashed}`;
   useEffect(() => {
     if (!pulse) return;
-    for (const key of ["items", "days", "inbox", "tags", "collections", "works"]) client.invalidateQueries({ queryKey: [key] });
+    for (const key of ["items", "days", "inbox", "tags", "collections"]) client.invalidateQueries({ queryKey: [key] });
   }, [pulse, client]);
 
   const send = useCallback(
@@ -272,10 +270,6 @@ function App() {
     <DailyView day={day} setDay={(d) => go("daily", d)} open={open} />
   ) : view === "highlights" ? (
     <HighlightsView open={(id, mark) => go(view, day, id, mark)} />
-  ) : view === "papers" && day ? (
-    <PaperView key={day} id={day} open={open} />
-  ) : view === "papers" ? (
-    <PapersView show={(id) => show("papers", id)} />
   ) : view === "collection" && day ? (
     <CollectionView key={day} id={day} open={open} gone={() => go("library")} />
   ) : view === "trash" ? (
@@ -349,9 +343,6 @@ function App() {
         </Row>
         <Row icon={<Highlighter size={15} />} on={view === "highlights"} onClick={() => show("highlights")}>
           Highlights
-        </Row>
-        <Row icon={<BookOpen size={15} />} on={view === "papers"} onClick={() => show("papers")}>
-          Papers
         </Row>
         <Row icon={<Archive size={15} />} on={view === "archive"} onClick={() => show("archive")}>
           Archive

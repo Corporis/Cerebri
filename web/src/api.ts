@@ -5,7 +5,7 @@ export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "capt
 export type State = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
 export interface Stage {
-  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "snapshot" | "understanding" | "source" | "details";
+  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "snapshot" | "understanding";
   state: State;
   attempts: number;
   error: string | null;
@@ -70,7 +70,7 @@ export interface Item extends Card {
   collections: Collection[];
   private: boolean;
   ai: Described | null;
-  provenance: Provenance | null;
+  source: Source | null;
 }
 
 export type Ink = "yellow" | "green" | "blue" | "pink";
@@ -276,34 +276,12 @@ export type ZoteroSettings = {
   last_error: string | null;
 };
 
-export type Level = "captured" | "synced" | "matched" | "guessed";
-
-export interface Work {
-  id: string;
-  doi: string | null;
-  arxiv: string | null;
-  title: string | null;
-  authors: string[];
-  year: number | null;
-  zotero_key: string | null;
-}
-
-/** Where Cerebri concludes an item came from. Its words come from saved pages. */
-export interface Provenance {
-  level: Level;
-  by: string;
-  confirmed: boolean;
-  work: Work | null;
+/** Where an item came from, as the client saw it. Its words come from elsewhere. */
+export interface Source {
   url: string | null;
   document: string | null;
   /** Counted from 0. */
   page: number | null;
   anchor: { exact: string; prefix: string | null; suffix: string | null } | null;
   open_url: string | null;
-}
-
-export interface WorkCount {
-  work: Work;
-  items: number;
-  csl: unknown;
 }

@@ -380,8 +380,6 @@ const STEPS: Record<Stage["stage"], string> = {
   properties: "Colors",
   hash: "Fingerprint",
   understanding: "Description",
-  source: "Source",
-  details: "Paper details",
 };
 
 const STATES: Record<State, { icon: typeof Check; tone: string; name: string }> = {

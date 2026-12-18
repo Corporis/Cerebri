@@ -41,9 +41,7 @@ TanStack Query, built into the program. No Redis and no separate search server.
 | Document, Sheet | the text of a PDF or other file; for a PDF also each page with its lines and boxes |
 | Snapshot | a web page as one HTML file: SHA-256, size, time, whether the user sent it |
 | Highlight | colour, note, the words, up to 60 characters on either side, where they were |
-| Source | what a client saw at capture (page, file, page number, words) and how it saw each; never changed (provenance.md) |
-| Provenance | Cerebri's conclusion about a source: work, place, level, what reached it, confirmed or not |
-| Work | one publication: DOI, arXiv id, title, authors, year, Zotero key |
+| Source | in the item's row: what a client saw at capture (page, file, page number, words, `extra`) and how it saw each; never changed (provenance.md) |
 | Tag, Collection | the user's own organisation; a smart collection is a stored query |
 | Job | kind, item, state, attempts, next try, last error |
 | Token | name, scopes, hash of the secret, last used |

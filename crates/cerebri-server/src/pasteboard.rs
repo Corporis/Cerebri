@@ -7,7 +7,7 @@ use cerebri_core::{Kind, NewSource, check_source};
 use serde_json::{Map, Value, json};
 
 /// The fields of `NewSource` a paste may bring. The rest is the page's own.
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "captured_at",
     "application",
     "window_title",
@@ -16,6 +16,7 @@ const FIELDS: [&str; 8] = [
     "page",
     "anchor",
     "observed_by",
+    "extra",
 ];
 
 /// What the pasteboard says, as fields of `NewSource`. Saving checks them as

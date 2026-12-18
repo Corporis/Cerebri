@@ -377,7 +377,7 @@ title = "Browser extension: save the page as seen, including pages behind a logi
 approach = "rewrite"
 phase = "G"
 status = "todo"
-note = "Also sends the page's DOI and the words taken with their surroundings (provenance.md). The brief makes browser capture P0; PROV-DOI-001 covers DOIs before the extension exists."
+note = "Also sends the words taken with their surroundings (provenance.md)."
 
 [[feature]]
 id = "PHONE-001"
@@ -553,47 +553,23 @@ title = "Keep what a client saw at capture, and how it saw each part, unchanged 
 approach = "new"
 phase = "H"
 status = "done"
-note = "P0, R1 and R4. The first conclusion comes from the source alone; works come with PROV-DOI-001 and PROV-ZOTERO-001."
-
-[[feature]]
-id = "PROV-WORK-001"
-title = "Items of the same publication share one work; browse and export by work"
-approach = "new"
-phase = "H"
-status = "done"
-note = "P0, R4. Items share a work by DOI, arXiv id or Zotero key. The Papers view lists works and their items and copies CSL JSON; an export has every work as CSL JSON."
-
-[[feature]]
-id = "PROV-DOI-001"
-title = "Find a saved page's DOI or arXiv id from its own metadata, then from Crossref"
-approach = "new"
-phase = "H"
-status = "done"
-note = "P0, R1. From the page's citation tags and the address, for links and for captures with an address; Crossref fills title, authors and year of a bare DOI. Most pages saved from journals should carry a DOI; the share is to be set from real data."
+note = "P0, R1. Address, file, page, words, observed_by and extra, as the client sent them; an image without a source takes the one Oculi wrote into its PNG. Decided 2026-12-18: Cerebri does not work out papers or DOIs."
 
 [[feature]]
 id = "PROV-ZOTERO-001"
-title = "Bring in Zotero annotations and area images with their item, page and place"
+title = "Bring in Zotero annotations with their PDF, page and words, and Zotero's fields in extra"
 approach = "new"
 phase = "H"
 status = "partial"
-note = "P0, R2. Highlights and notes with words come in once, with paper and page, through Zotero's local API; tried on a real library (tests/real_zotero.rs). Area images and group libraries are still to do."
-
-[[feature]]
-id = "PROV-LEVEL-001"
-title = "Show at a glance whether a source was captured, synced, matched or guessed; a guess counts once confirmed"
-approach = "new"
-phase = "H"
-status = "partial"
-note = "P1, R5. A badge in the item's Source, with the paper and page. Not yet on cards; confirming waits for guesses (PROV-INFER-001)."
+note = "P0, R2. Through Zotero's local API; tried on a real library (tests/real_zotero.rs). Area images and group libraries are still to do."
 
 [[feature]]
 id = "PROV-OPEN-001"
-title = "Open the original at its place: the sentence on a page, the page of a PDF"
+title = "Open the original: the file, or the page at its words"
 approach = "new"
 phase = "H"
-status = "partial"
-note = "P1, R6. Open Original: a page at its words (text fragment), a Zotero annotation at its page. A PDF file opens at its start."
+status = "done"
+note = "P1, R6. Open Original. A PDF opens at its start: open cannot name a page."
 
 [[feature]]
 id = "PROV-PASTE-001"
@@ -606,10 +582,10 @@ note = "P1, R1. The service reads the pasteboard when the page is pasted into: d
 [[feature]]
 id = "PROV-INFER-001"
 title = "Suggest sources for items without one: the user's library first, then public databases"
-approach = "new"
-phase = "H"
-status = "partial"
-note = "P2, R3. Best effort; suggestions until confirmed. An old capture saved by Oculi brings its own source from inside the PNG; matching by text is still to do."
+approach = "defer"
+phase = "-"
+status = "deferred"
+note = "P2, R3. Decided 2026-12-18: Cerebri does not guess sources. An old capture saved by Oculi brings its own (PROV-SOURCE-001)."
 
 # --- Looked at, not planned -------------------------------------------------
 

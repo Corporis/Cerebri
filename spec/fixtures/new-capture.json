@@ -8,7 +8,10 @@
     "application": null,
     "window_title": null,
     "url": null,
-    "device": null
+    "device": null,
+    "document": null,
+    "page": null,
+    "anchor": null
   },
   "metadata": {
     "title": null,

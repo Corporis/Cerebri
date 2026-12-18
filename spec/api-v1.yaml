@@ -617,15 +617,62 @@ components:
           enum: [automatic, explicit]
           default: automatic
         application:
-          description: This and the next three only if the user turned them on.
+          description: |
+            This and every field below only if the user turned them on. Each is
+            what the client saw when it captured, never a guess; one it could
+            not see is left out. provenance.md says how Cerebri reads them.
           type: [string, 'null']
           maxLength: 200
         window_title: { type: [string, 'null'], maxLength: 1000 }
         url:
-          description: For `link`, the address to save, and required.
+          description: |
+            The page the content came from. For `link`, the address to save,
+            and required.
           type: [string, 'null']
           maxLength: 8000
         device: { type: [string, 'null'], maxLength: 200 }
+        document:
+          description: The file it came from, as a `file://` or `zotero://` link.
+          type: [string, 'null']
+          maxLength: 8000
+        page:
+          description: Of `document`, counted from 0 as in `highlights`.
+          type: [integer, 'null']
+          minimum: 0
+        anchor:
+          description: The words taken, with up to 60 characters on either side, as a highlight keeps them.
+          anyOf:
+            - { $ref: '#/components/schemas/Anchor' }
+            - { type: 'null' }
+        observed_by:
+          description: How the client saw each field it sent. A field without an entry counts as `window_list`.
+          type: object
+          additionalProperties: false
+          properties:
+            application: { $ref: '#/components/schemas/ObservedBy' }
+            window_title: { $ref: '#/components/schemas/ObservedBy' }
+            url: { $ref: '#/components/schemas/ObservedBy' }
+            document: { $ref: '#/components/schemas/ObservedBy' }
+            page: { $ref: '#/components/schemas/ObservedBy' }
+            anchor: { $ref: '#/components/schemas/ObservedBy' }
+
+    ObservedBy:
+      description: |
+        `pasteboard` types the copying app wrote; `app_script` the app's own
+        scripting; `accessibility` the macOS accessibility interface;
+        `window_list` the system's list of windows; `extension` a browser
+        extension; `zotero` Zotero; `user` the user typed it.
+      type: string
+      enum: [pasteboard, app_script, accessibility, window_list, extension, zotero, user]
+
+    Anchor:
+      type: object
+      required: [exact]
+      additionalProperties: false
+      properties:
+        exact: { type: string, minLength: 1, maxLength: 100000 }
+        prefix: { type: [string, 'null'], maxLength: 60 }
+        suffix: { type: [string, 'null'], maxLength: 60 }
 
     SavedPage:
       type: object
@@ -741,6 +788,61 @@ components:
               anyOf:
                 - { $ref: '#/components/schemas/Result' }
                 - { type: 'null' }
+            provenance:
+              description: Where Cerebri concludes it came from, kept apart from what the client sent.
+              anyOf:
+                - { $ref: '#/components/schemas/Provenance' }
+                - { type: 'null' }
+
+    Provenance:
+      description: provenance.md explains the levels and how each is reached.
+      type: object
+      required: [level, by, confirmed]
+      properties:
+        level:
+          description: |
+            `captured` seen by the client at capture; `synced` from Zotero;
+            `matched` found by Cerebri from what was seen; `guessed` inferred
+            from the content alone, and settled only once the user confirms it.
+          type: string
+          enum: [captured, synced, matched, guessed]
+        by:
+          description: What reached it, such as `client`, `page_meta`, `crossref`, `zotero` or `text_match`.
+          type: string
+        confirmed:
+          description: The user said it is right. A `guessed` one counts only then.
+          type: boolean
+        work:
+          anyOf:
+            - { $ref: '#/components/schemas/Work' }
+            - { type: 'null' }
+        url: { type: [string, 'null'] }
+        document: { type: [string, 'null'] }
+        page:
+          description: Counted from 0.
+          type: [integer, 'null']
+        anchor:
+          anyOf:
+            - { $ref: '#/components/schemas/Anchor' }
+            - { type: 'null' }
+        open_url:
+          description: Opens the original at this place, such as a text fragment link or `zotero://open-pdf`.
+          type: [string, 'null']
+
+    Work:
+      description: One publication. Items of the same work share its id.
+      type: object
+      required: [id]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        doi: { type: [string, 'null'] }
+        arxiv: { type: [string, 'null'] }
+        title: { type: [string, 'null'] }
+        authors:
+          type: array
+          items: { type: string }
+        year: { type: [integer, 'null'] }
+        zotero_key: { type: [string, 'null'] }
 
     ItemPage:
       type: object

@@ -6,7 +6,8 @@
 #           new      not in Karakeep, or central to Cerebri
 #           defer    not planned for a phase yet
 # phase:    B smallest loop | C agents | D Oculi link | E desktop app
-#           F reading and organising | G other platforms | - none
+#           F reading and organising | G other platforms | H sources (provenance.md)
+#           - none
 # status:   todo | partial | done | deferred
 
 # --- Saving -----------------------------------------------------------------
@@ -376,6 +377,7 @@ title = "Browser extension: save the page as seen, including pages behind a logi
 approach = "rewrite"
 phase = "G"
 status = "todo"
+note = "Also sends the page's DOI and the words taken with their surroundings (provenance.md). The brief makes browser capture P0; PROV-DOI-001 covers DOIs before the extension exists."
 
 [[feature]]
 id = "PHONE-001"
@@ -541,6 +543,73 @@ title = "Rebuild the search index from the database"
 approach = "rewrite"
 phase = "B"
 status = "done"
+
+# --- Sources (spec/provenance.md) -------------------------------------------
+# priority: P0 first phase, then P1, then P2, as in the brief of 2026-12-18.
+
+[[feature]]
+id = "PROV-SOURCE-001"
+title = "Keep what a client saw at capture, and how it saw each part, unchanged beside the item"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P0, R1 and R4. api-v1.yaml accepts document, page, anchor and observed_by; the service ignores them for now."
+
+[[feature]]
+id = "PROV-WORK-001"
+title = "Items of the same publication share one work; browse and export by work"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P0, R4."
+
+[[feature]]
+id = "PROV-DOI-001"
+title = "Find a saved page's DOI or arXiv id from its own metadata, then from Crossref"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P0, R1. Most pages saved from journals should carry a DOI; the share is to be set from real data."
+
+[[feature]]
+id = "PROV-ZOTERO-001"
+title = "Bring in Zotero annotations and area images with their item, page and place"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P0, R2. How Zotero is read is open (unresolved.md)."
+
+[[feature]]
+id = "PROV-LEVEL-001"
+title = "Show at a glance whether a source was captured, synced, matched or guessed; a guess counts once confirmed"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P1, R5."
+
+[[feature]]
+id = "PROV-OPEN-001"
+title = "Open the original at its place: the sentence on a page, the page of a PDF"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P1, R6."
+
+[[feature]]
+id = "PROV-PASTE-001"
+title = "Pasting into the Mac app keeps the source on the pasteboard (dev.corporis.source, Chromium, Safari)"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P1, R1. Oculi writes dev.corporis.source; Hepatis keeps it."
+
+[[feature]]
+id = "PROV-INFER-001"
+title = "Suggest sources for items without one: the user's library first, then public databases"
+approach = "new"
+phase = "H"
+status = "todo"
+note = "P2, R3. Best effort; suggestions until confirmed."
 
 # --- Looked at, not planned -------------------------------------------------
 

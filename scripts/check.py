@@ -22,6 +22,7 @@ REDOCLY = "@redocly/cli@2"
 FIXTURES = {
     "health": "Health",
     "new-capture": "NewItem",
+    "new-capture-with-source": "NewItem",
     "saved": "SavedItem",
     "saved-again": "SavedItem",
     "search": "SearchPage",
@@ -40,7 +41,7 @@ def problem(text):
 def features():
     allowed = {
         "approach": {"rewrite", "replace", "new", "defer"},
-        "phase": set("BCDEFG-"),
+        "phase": set("BCDEFGH-"),
         "status": {"todo", "partial", "done", "deferred"},
     }
     rows = tomllib.loads((SPEC / "features.toml").read_text())["feature"]

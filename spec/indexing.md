@@ -50,7 +50,7 @@ Seven groups, stored apart. Nothing in a lower group overwrites a higher one.
 | Group | Fields |
 |---|---|
 | User | title, notes, tags, highlights, annotations |
-| Source | client, application, window title, URL, capture time with offset, device, intent |
+| Source | client, application, window title, URL, file, page, words taken, how each was seen, capture time with offset, device, intent |
 | Asset | media type, width, height, bytes, SHA-256, perceptual hash, colours, files |
 | Extracted | recognised lines with boxes, document text, language |
 | AI | see below |

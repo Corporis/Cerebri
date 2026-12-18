@@ -70,6 +70,7 @@ export interface Item extends Card {
   collections: Collection[];
   private: boolean;
   ai: Described | null;
+  provenance: Provenance | null;
 }
 
 export type Ink = "yellow" | "green" | "blue" | "pink";
@@ -256,3 +257,35 @@ export type ZoteroSettings = {
   last_result: ZoteroSync | null;
   last_error: string | null;
 };
+
+export type Level = "captured" | "synced" | "matched" | "guessed";
+
+export interface Work {
+  id: string;
+  doi: string | null;
+  arxiv: string | null;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  zotero_key: string | null;
+}
+
+/** Where Cerebri concludes an item came from. Its words come from saved pages. */
+export interface Provenance {
+  level: Level;
+  by: string;
+  confirmed: boolean;
+  work: Work | null;
+  url: string | null;
+  document: string | null;
+  /** Counted from 0. */
+  page: number | null;
+  anchor: { exact: string; prefix: string | null; suffix: string | null } | null;
+  open_url: string | null;
+}
+
+export interface WorkCount {
+  work: Work;
+  items: number;
+  csl: unknown;
+}

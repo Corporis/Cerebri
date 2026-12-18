@@ -39,6 +39,8 @@ All of it is sent only once the user turned it on in the client.
 - **Work**: one publication, by DOI, else arXiv id, else Zotero key. Items of the
   same paper share it, so they can be browsed and exported together (R4).
   Cerebri gives standard metadata; formatting citations is for other programs.
+  The Papers view lists works with their items, and copies a work as CSL JSON;
+  an export puts every work in `library.json` as CSL JSON.
 
 ## Levels (R5)
 
@@ -80,8 +82,12 @@ Each step is a job (architecture.md), and a repeat replaces only its own result.
 |---|---|
 | web page with words | the address with a text fragment (`#:~:text=`) |
 | Zotero attachment | `zotero://open-pdf/library/items/<key>?page=<n>` (Zotero counts from 1) |
-| other PDF | the file at the page, in the reader the user chose |
-| nothing better | the address, or the file |
+| other PDF | the file, in the reader the user chose; `open` cannot name a page |
+| nothing better | the address |
+
+Open Original asks the service to open the link, which opens only web
+addresses, Zotero links and PDF files: a file named by a client could be an app
+or a script.
 
 ## Zotero (R2)
 

@@ -656,6 +656,53 @@ async fn zotero_annotations_come_in_once_with_their_paper() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_paper_lists_its_items_and_its_metadata() {
+    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let zotero = format!("http://{}/api/users/0/", site.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(site, zotero_site()).await.unwrap() });
+    let folder = TempDir::new().unwrap();
+    let service = start_with(folder.path(), Some(url::Url::parse(&zotero).unwrap())).await;
+    let token = service.token(&[Scope::ItemsWrite]).await;
+    let cookie = service.cookie().await;
+    let app = |path: &str| format!("{}/app{path}", service.base);
+    service.http.post(app("/zotero/sync")).header("cookie", &cookie).send().await.unwrap();
+    // A capture of the same paper's page, by its address alone.
+    let mut shot = capture("shot-of-the-paper", EVENING);
+    shot["source"]["url"] = json!("https://doi.org/10.1021/acs.chemrev.0c00001");
+    shot["source"]["observed_by"] = json!({ "url": "app_script" });
+    service.send(&token, &shot, Some(MIXED)).await;
+    // And one that names an app as where it came from.
+    let mut odd = capture("names-an-app", EVENING);
+    odd["source"]["document"] = json!("file:///Applications/Calculator.app");
+    let odd = body(service.send(&token, &odd, Some(MIXED)).await).await;
+    service.finish_jobs().await;
+
+    let works =
+        body(service.http.get(app("/works")).header("cookie", &cookie).send().await.unwrap()).await;
+    assert_eq!(works.as_array().unwrap().len(), 1, "{works}");
+    assert_eq!(works[0]["items"], 2);
+    assert_eq!(works[0]["csl"]["DOI"], "10.1021/acs.chemrev.0c00001");
+    assert_eq!(works[0]["csl"]["author"][0], json!({ "family": "Lee", "given": "Ana" }));
+    let id = works[0]["work"]["id"].as_str().unwrap();
+    let items = app(&format!("/items?work={id}"));
+    let items = body(service.http.get(items).header("cookie", &cookie).send().await.unwrap()).await;
+    assert_eq!(items["items"].as_array().unwrap().len(), 2);
+
+    let one = items["items"][0]["id"].as_str().unwrap();
+    let read = service.http.get(app(&format!("/items/{one}"))).header("cookie", &cookie);
+    assert_eq!(body(read.send().await.unwrap()).await["provenance"]["work"]["id"], id);
+    let odd = odd["id"].as_str().unwrap();
+    let opened =
+        service.http.post(app(&format!("/items/{odd}/open-source"))).header("cookie", &cookie);
+    assert_eq!(opened.send().await.unwrap().status(), StatusCode::NOT_FOUND);
+
+    let exported = service.library.export(folder.path()).await.unwrap();
+    let library = std::fs::read(exported.folder.join("library.json")).unwrap();
+    let library: Value = serde_json::from_slice(&library).unwrap();
+    assert_eq!(library["works"][0]["DOI"], "10.1021/acs.chemrev.0c00001");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_closed_zotero_is_said_plainly() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let zotero = format!("http://{}/api/users/0/", closed.local_addr().unwrap());

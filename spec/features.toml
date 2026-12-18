@@ -560,8 +560,8 @@ id = "PROV-WORK-001"
 title = "Items of the same publication share one work; browse and export by work"
 approach = "new"
 phase = "H"
-status = "partial"
-note = "P0, R4. Items share a work by DOI or arXiv id; browsing and exporting by work are still to do."
+status = "done"
+note = "P0, R4. Items share a work by DOI, arXiv id or Zotero key. The Papers view lists works and their items and copies CSL JSON; an export has every work as CSL JSON."
 
 [[feature]]
 id = "PROV-DOI-001"
@@ -584,16 +584,16 @@ id = "PROV-LEVEL-001"
 title = "Show at a glance whether a source was captured, synced, matched or guessed; a guess counts once confirmed"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P1, R5."
+status = "partial"
+note = "P1, R5. A badge in the item's Source, with the paper and page. Not yet on cards; confirming waits for guesses (PROV-INFER-001)."
 
 [[feature]]
 id = "PROV-OPEN-001"
 title = "Open the original at its place: the sentence on a page, the page of a PDF"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P1, R6."
+status = "partial"
+note = "P1, R6. Open Original: a page at its words (text fragment), a Zotero annotation at its page. A PDF file opens at its start."
 
 [[feature]]
 id = "PROV-PASTE-001"

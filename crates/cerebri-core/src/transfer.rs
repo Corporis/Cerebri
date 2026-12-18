@@ -347,6 +347,7 @@ impl Library {
         let all = json!({
             "format": "cerebri-export", "version": 1, "exported_at": rfc3339(OffsetDateTime::now_utc()),
             "collections": self.collections().await?, "items": entries,
+            "works": self.works().await?.iter().map(|w| w.work.csl()).collect::<Vec<_>>(),
         });
         fs::write(
             folder.join("library.json"),

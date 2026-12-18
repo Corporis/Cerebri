@@ -2,6 +2,7 @@
 //! Cerebri concludes from it, stored apart (spec/provenance.md).
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 use url::Url;
@@ -74,6 +75,64 @@ pub enum Level {
     Synced,
     Matched,
     Guessed,
+}
+
+/// A work and how many items in the library come from it.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkCount {
+    pub work: Work,
+    pub items: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct WorkRow {
+    uid: String,
+    doi: Option<String>,
+    arxiv: Option<String>,
+    title: Option<String>,
+    authors: String,
+    year: Option<i64>,
+    zotero_key: Option<String>,
+    items: i64,
+}
+
+fn names(authors: Option<&str>) -> Vec<String> {
+    authors.and_then(|a| serde_json::from_str(a).ok()).unwrap_or_default()
+}
+
+impl Work {
+    /// CSL-JSON, the metadata reference managers and Pandoc read. Cerebri
+    /// formats no citations itself.
+    pub fn csl(&self) -> Value {
+        let author: Vec<Value> = self
+            .authors
+            .iter()
+            .map(|name| match name.split_once(", ") {
+                Some((family, given)) => json!({ "family": family, "given": given }),
+                None => json!({ "literal": name }),
+            })
+            .collect();
+        let mut csl = json!({
+            "id": self.id,
+            "type": if self.doi.is_some() { "article-journal" } else { "article" },
+            "author": author,
+        });
+        if let Some(title) = &self.title {
+            csl["title"] = json!(title);
+        }
+        if let Some(doi) = &self.doi {
+            csl["DOI"] = json!(doi);
+        }
+        if let Some(arxiv) = &self.arxiv {
+            csl["URL"] = json!(format!("https://arxiv.org/abs/{arxiv}"));
+            csl["archive"] = json!("arXiv");
+            csl["archive_location"] = json!(arxiv);
+        }
+        if let Some(year) = self.year {
+            csl["issued"] = json!({ "date-parts": [[year]] });
+        }
+        csl
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -370,6 +429,35 @@ pub fn open_url(
 }
 
 impl Library {
+    /// Works with items outside the trash, the latest first.
+    pub async fn works(&self) -> Result<Vec<WorkCount>> {
+        let rows: Vec<WorkRow> = sqlx::query_as(
+            "SELECT w.uid, w.doi, w.arxiv, w.title, w.authors, w.year, w.zotero_key,
+               count(*) AS items
+             FROM works w
+             JOIN provenances p ON p.work_id = w.id
+             JOIN items i ON i.id = p.item_id AND i.trashed_at IS NULL
+             GROUP BY w.id ORDER BY max(i.captured_ms) DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| WorkCount {
+                work: Work {
+                    id: row.uid,
+                    doi: row.doi,
+                    arxiv: row.arxiv,
+                    title: row.title,
+                    authors: names(Some(&row.authors)),
+                    year: row.year,
+                    zotero_key: row.zotero_key,
+                },
+                items: row.items,
+            })
+            .collect())
+    }
+
     pub async fn provenance(&self, item: &Item) -> Result<Option<Provenance>> {
         let row: Option<Row> = sqlx::query_as(
             "SELECT p.level, p.by, p.confirmed, p.url, p.document, p.page, p.anchor,
@@ -388,7 +476,7 @@ impl Library {
             doi: row.doi,
             arxiv: row.arxiv,
             title: row.title,
-            authors: row.authors.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default(),
+            authors: names(row.authors.as_deref()),
             year: row.year,
             zotero_key: row.zotero_key,
         });
@@ -427,6 +515,28 @@ mod tests {
         );
         let plain = open_url(Some("https://example.org/paper"), None, None, None);
         assert_eq!(plain.as_deref(), Some("https://example.org/paper"));
+    }
+
+    #[test]
+    fn a_work_gives_standard_metadata() {
+        let work = Work {
+            id: "w1".into(),
+            doi: Some("10.1/x".into()),
+            arxiv: Some("1706.03762".into()),
+            title: Some("A title".into()),
+            authors: vec!["Lee, Ana".into(), "Polymer Consortium".into()],
+            year: Some(2020),
+            zotero_key: None,
+        };
+        assert_eq!(
+            work.csl(),
+            json!({
+                "id": "w1", "type": "article-journal", "title": "A title", "DOI": "10.1/x",
+                "URL": "https://arxiv.org/abs/1706.03762", "archive": "arXiv",
+                "archive_location": "1706.03762", "issued": { "date-parts": [[2020]] },
+                "author": [{ "family": "Lee", "given": "Ana" }, { "literal": "Polymer Consortium" }],
+            })
+        );
     }
 
     #[test]

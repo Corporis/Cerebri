@@ -19,6 +19,7 @@ import { Button, clock, cx, dayName, Editable, Empty, IconButton, origin, size, 
 import { Described, DescribeButton } from "./agents";
 import { InCollections, Ink } from "./organize";
 import { type Chosen, INKS, PdfReader, place, Sheet, TextReader } from "./reader";
+import { SourceFacts } from "./sources";
 import { CancelStep, Reveal, Small, Step, useRetry } from "./views";
 
 /** Up to the size the image really has. */
@@ -429,12 +430,13 @@ export function Detail(props: {
             </Part>
           )}
 
-          {(item.url || item.folder || item.application || item.window_title) && (
+          {(item.provenance || item.url || item.folder || item.application || item.window_title) && (
           <Part
             title="Source"
             action={item.file_name && <Reveal id={id} label="Show the file in Finder" />}
           >
             <div className="space-y-0.5 text-note break-words">
+              {item.provenance && <SourceFacts id={id} p={item.provenance} />}
               {item.url && <p className="line-clamp-3 break-all">{item.url}</p>}
               {item.application && <p>{item.application}</p>}
               {item.window_title && <p>{item.window_title}</p>}

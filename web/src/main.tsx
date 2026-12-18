@@ -39,6 +39,8 @@ function readPlace() {
     day: day || undefined,
     item: new URLSearchParams(query).get("item") ?? undefined,
     mark: new URLSearchParams(query).get("mark") ?? undefined,
+    /** A search to start with: #/library?q=… */
+    q: new URLSearchParams(query).get("q") ?? undefined,
   };
 }
 
@@ -112,10 +114,10 @@ function AddDialog({ close, send }: { close: () => void; send: (things: Adding[]
 }
 
 function App() {
-  const { view, day, item, mark, go } = usePlace();
+  const { view, day, item, mark, q: asked, go } = usePlace();
   const client = useQueryClient();
   const notice = useNotice();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(asked ?? "");
   const [filters, setFilters] = useState<Filters>({});
   const [sidebar, setSidebar] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -404,10 +406,13 @@ function App() {
 }
 
 async function start() {
-  const key = /^#key=([0-9a-f]+)$/.exec(location.hash)?.[1];
-  if (key) {
+  // #key=…, or #key=…&to=/settings to land somewhere: a link an agent or a
+  // script can open signed in, at the view it wants.
+  const signIn = /^#key=([0-9a-f]+)(?:&to=(\/[^#]*))?$/.exec(location.hash);
+  if (signIn) {
+    const [, key, to] = signIn;
     // Out of the address bar and the history first.
-    history.replaceState(null, "", "/");
+    history.replaceState(null, "", to ? `/#${to}` : "/");
     await call("POST", "/session", { key }).catch(() => {});
   }
   const client = new QueryClient({

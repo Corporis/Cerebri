@@ -1,128 +1,129 @@
-<p align="center"><img src="web/public/logo.png" width="112" alt=""></p>
+<p align="center">
+  <img src="web/public/logo.png" alt="" width="112" />
+</p>
+
 <h1 align="center">Cerebri</h1>
-<p align="center"><b>Oculi captures. Cerebri remembers.</b></p>
 
-Cerebri keeps your screenshots, images, web pages, PDFs and notes on your Mac,
-reads the text in them, and finds them again.
+<p align="center">
+  <strong>Oculi captures. Cerebri remembers.</strong><br />
+  Your screenshots, pages, PDFs and notes, kept on your Mac and found again by what is written in them.
+</p>
 
-![The library: captures, pages and a note in a grid](docs/library.png)
+<p align="center">
+  <a href="#get-cerebri">Get Cerebri</a> ·
+  <a href="#search-what-is-inside">Search</a> ·
+  <a href="#with-an-agent-if-you-want-one">Agents</a> ·
+  <a href="./LICENSE">MIT</a>
+</p>
 
-- **Searches inside images.** Text is read on your Mac, Chinese included.
-- **Keeps the whole page.** Readable text, and one file that looks like the original.
-- **Files captures by day** into ordinary folders you can open in Finder.
-- **Highlights, tags, collections, archive**, and everything exports again.
-- **Works with an agent you choose.** Codex, Claude Code, an API key or a local
-  model can describe images and find them from a sentence. Off until you turn it on.
+<p align="center">
+  <img src="docs/media/cerebri.gif" alt="The library, a search for chains finding a whiteboard photo and a PDF, and the PDF opened" width="100%" />
+</p>
 
-> Early, and macOS only for now. There is no download yet: build it as below.
+---
 
-## Install
+## Everything you meant to look at again
 
-Needs macOS, [Rust](https://rustup.rs), Node.js and the Xcode command line tools.
+Screenshots pile up on the desktop, tabs stay open for weeks, and the PDF you
+read last month is somewhere in Downloads. Cerebri is one place for all of it: a
+library of captures, images, web pages, PDFs and notes that files itself by
+day, into ordinary folders you can open in Finder.
+
+<p align="center">
+  <img src="docs/media/library.png" alt="The library: a chart, a terminal, a whiteboard, a PDF and a note" width="100%" />
+</p>
+
+## Search what is inside
+
+The text in every image and page is read on your Mac, Chinese included, so a
+photo of a whiteboard is found by what is written on it. Search the way you
+think: words, `OR`, `-without`, `"a phrase"`, or `kind:` `type:` `tag:` `app:`
+`color:` `from:` `to:`.
+
+<p align="center">
+  <img src="docs/media/search.png" alt="A search for chains finds the word in a whiteboard photo and in a PDF" width="100%" />
+</p>
+
+## Keep the page, not just the link
+
+A web page is kept as readable text and as one file that looks like the
+original, so it is still there when the site is not. Pages behind a login come
+in through [SingleFile](https://github.com/gildas-lormeau/SingleFile). Highlight
+what matters in a page, a note or a PDF in four colours; tag, collect and
+archive; and every item remembers where it came from.
+
+<p align="center">
+  <img src="docs/media/item.png" alt="A PDF opened, with its notes, collections, tags and source beside it" width="100%" />
+</p>
+
+## The Corporis family
+
+- **[Oculi](https://github.com/Corporis/Oculi)** takes the screenshots. Connect it
+  once and every capture is saved here by itself, with the page or PDF it came
+  from. While Cerebri is closed, captures wait in Oculi.
+- **[Hepatis](https://github.com/Corporis/Hepatis)** keeps your clipboard. Paste
+  into Cerebri and the copy brings where it came from.
+- **Zotero.** Turn it on in Settings and your highlights come in with their PDF
+  and page, through Zotero's own local API.
+- Anything else can save here through the [public API](spec/api-v1.yaml).
+
+## With an agent, if you want one
+
+Codex, Claude Code, an API key or a model on your Mac can describe your images
+and find them from a sentence: `/cerebri:find-image the orange poster from last
+week`. Nothing is sent anywhere until you turn something on. Agents get text,
+see an original only after you allow it, once, never see the folders you keep
+from them, and Settings lists everything they did.
+
+<p align="center">
+  <img src="docs/media/settings.png" alt="Settings: the local service, subscriptions and API keys, and what new captures may be described" width="100%" />
+</p>
+
+## Get Cerebri
+
+Cerebri is early, and macOS only. Build it from source, with
+[Rust](https://rustup.rs), Node.js and the Xcode command line tools:
 
 ```sh
-git clone https://github.com/Corporis/Cerebri.git
-cd Cerebri
-scripts/bundle.sh                 # makes build/Cerebri.app
-open build/Cerebri.app            # or drag it to Applications first
+git clone https://github.com/Corporis/Cerebri.git && cd Cerebri
+scripts/bundle.sh && open build/Cerebri.app
 ```
 
-Closing the window leaves Cerebri in the menu bar, so that captures still arrive.
-To run it in a browser instead:
-
-```sh
-(cd web && npm ci && npm run build)
-cargo build --release
-./target/release/cerebri          # runs until Ctrl+C
-./target/release/cerebri open     # in a second terminal: opens it signed in
-```
-
-The commands below are written `cerebri`; that is `./target/release/cerebri`, or
-`Cerebri.app/Contents/MacOS/cerebri` in the app.
-
+Closing the window leaves Cerebri in the menu bar, so captures still arrive.
 Files go to `~/Pictures/Cerebri`, the database to
 `~/Library/Application Support/Cerebri`.
 
-## Captures from Oculi
+To connect Oculi: in Cerebri's **Settings**, create a token and press **Copy
+Connection**, then choose **Cerebri › Connect from Clipboard** in Oculi's menu.
+For SingleFile, upload to `http://127.0.0.1:4690/api/v1/pages/singlefile` with a
+token from Settings (fields `file` and `url`), or drop its file onto the window.
 
-[Oculi](https://github.com/Corporis/Oculi) takes the screenshots. To have them
-saved here by themselves:
-
-1. In Cerebri, open **Settings**, create a token and press **Copy Connection**.
-2. In Oculi's menu, choose **Cerebri › Connect from Clipboard**.
-
-While Cerebri is closed, captures wait in Oculi and arrive once it is open. Any
-other app can do the same through the [public API](spec/api-v1.yaml).
-
-## Reading and organizing
-
-- A web page is kept as readable text and as one file that looks like the page.
-  For pages behind a login, set the [SingleFile](https://github.com/gildas-lormeau/SingleFile)
-  extension to upload to `http://127.0.0.1:4690/api/v1/pages/singlefile` with a token
-  from Settings (fields `file` and `url`), or drop its file onto the window.
-- Select text in a page, note or PDF to highlight it in one of four colors.
-- Point at a card and tick it to select several, then tag, collect, archive or delete.
-- A collection holds what you put in, or whatever a search finds.
-
-```sh
-cerebri import bookmarks.html     # from any browser, or a Karakeep export (JSON)
-cerebri export ~/Desktop          # originals, saved pages, Markdown and JSON
-cerebri backup /Volumes/Disk      # a copy, checked by restoring it
-cerebri restore "/Volumes/Disk/Cerebri backup 2026-12-17 09-00-00"
-```
-
-## With an agent
-
-Settings › Your subscriptions. Nothing is sent anywhere until you turn something on.
-
-- **Codex** describes images by itself on a ChatGPT plan. Only what you save on
-  purpose is sent, unless you change that.
-- **Claude Code** and **Codex** can search and organize through a plugin: press
-  Connect and run the command it shows. In Claude Code,
-  `/loop 15m /cerebri:organize-captures` works through new captures on a Claude plan,
-  and `/cerebri:find-image the orange poster from last week` finds one.
-- An API key or a model on this Mac also works.
-
-Agents get text. They see an original only after you allow it, once. Folders can be
-kept from them, and Settings lists what they did.
-
-From a terminal, while Cerebri runs:
+From a terminal, while Cerebri runs (`Cerebri.app/Contents/MacOS/cerebri`):
 
 ```sh
 cerebri add screenshot.png https://example.com "a note"
 cerebri search '(海报 OR poster) color:orange from:2026-12-07'
-cerebri get <id>
+cerebri import bookmarks.html     # from any browser, or a Karakeep export (JSON)
+cerebri export ~/Desktop          # originals, saved pages, Markdown and JSON
+cerebri backup /Volumes/Disk      # a copy, checked by restoring it
 ```
 
-The search field takes the same: words, `OR`, `-without`, brackets, `"a phrase"`,
-`kind:` `type:` `tag:` `app:` `color:` `from:` `to:`.
+To run it in a browser instead of the app: `(cd web && npm ci && npm run build)`,
+`cargo build --release`, then `./target/release/cerebri` and, in a second
+terminal, `./target/release/cerebri open`.
 
-## What is where
+## For developers and agents
 
-| File | Holds |
-|---|---|
-| [spec/features.toml](spec/features.toml) | What Cerebri will do, in which phase |
-| [spec/architecture.md](spec/architecture.md) | Data, files, jobs, text recognition, search, security |
-| [spec/indexing.md](spec/indexing.md) | What happens to a saved image: stages, metadata, providers, search |
-| [spec/api-v1.yaml](spec/api-v1.yaml) | The public HTTP API (OpenAPI 3.1) |
-| [spec/agents.md](spec/agents.md) | Describing and finding images with an agent, and what providers allow |
-| [spec/fixtures/](spec/fixtures) | Sample messages, copied into client repositories for their tests |
-| [spec/unresolved.md](spec/unresolved.md) | Open questions |
-
-`python3 scripts/check.py` checks the files above, builds the interface, and runs
-the tests.
-
-## Relation to other projects
-
-[Oculi](https://github.com/Corporis/Oculi) is a separate app. The two share the
-public API and nothing else: no code, database or process. Either runs without
-the other.
+Every picture on this page comes from the running service over sample files:
+`python3 scripts/readme_media.py` starts `cerebri` in a temporary place, adds
+them, and takes each view with headless Chrome through a sign-in link that
+lands on it, `#key=…&to=/library?q=chains`, which an agent can use the same
+way. The specification and how to check it are in
+[Developing Cerebri](docs/development.md).
 
 Features were compared with [Karakeep](https://github.com/karakeep-app/karakeep)
-at `27bf814d` (after v0.36.0). Karakeep is AGPL-3.0 and Cerebri is MIT, so only
-its documentation and visible behaviour are used. No code, styles, icons, text
-or database schema are copied.
+at `27bf814d`, for documentation and visible behaviour only: Karakeep is
+AGPL-3.0 and Cerebri is MIT, so no code, styles, icons, text or schema are
+copied.
 
-## License
-
-MIT
+[MIT License](./LICENSE)

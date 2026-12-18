@@ -608,8 +608,8 @@ id = "PROV-INFER-001"
 title = "Suggest sources for items without one: the user's library first, then public databases"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P2, R3. Best effort; suggestions until confirmed."
+status = "partial"
+note = "P2, R3. Best effort; suggestions until confirmed. An old capture saved by Oculi brings its own source from inside the PNG; matching by text is still to do."
 
 # --- Looked at, not planned -------------------------------------------------
 

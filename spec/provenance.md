@@ -76,7 +76,10 @@ is a hint, not an address.
    among Zotero's attachments, then by the PDF's own DOI.
 3. **Page.** If the client sent none, the item's recognised text is matched
    against the pages of the known file.
-4. **Nothing at all (R3).** Recognised text and title are matched against the
+4. **Inside the file.** A PNG saved by Oculi carries its source in an iTXt
+   chunk named `dev.corporis.source`. When an image arrives with no source of
+   its own, that one is taken, if it passes the same checks.
+5. **Nothing at all (R3).** Recognised text and title are matched against the
    user's own library first, then public databases. The answers are suggestions,
    at most `guessed`, until confirmed. Best effort; not every old capture will find
    its source.

@@ -215,6 +215,67 @@ pub fn check(source: &mut NewSource, kind: Kind) -> Result<()> {
     Ok(())
 }
 
+/// The source fields a saved capture may carry inside itself.
+#[derive(Deserialize)]
+struct Embedded {
+    application: Option<String>,
+    window_title: Option<String>,
+    url: Option<String>,
+    document: Option<String>,
+    page: Option<u32>,
+    anchor: Option<Anchor>,
+    observed_by: Option<Observed>,
+}
+
+/// The text of the PNG chunk Oculi writes into a capture it saves (iTXt,
+/// named `dev.corporis.source`, uncompressed).
+fn png_source(png: &[u8]) -> Option<&[u8]> {
+    const NAME: &[u8] = b"dev.corporis.source";
+    let mut at = 8;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    while at + 12 <= png.len() {
+        let length = u32::from_be_bytes(png[at..at + 4].try_into().ok()?) as usize;
+        let data = png.get(at + 8..at + 8 + length)?;
+        if &png[at + 4..at + 8] == b"iTXt"
+            && data.starts_with(NAME)
+            && data.get(NAME.len()..NAME.len() + 2) == Some(&[0, 0][..])
+        {
+            return data.get(NAME.len() + 5..);
+        }
+        at += 12 + length;
+    }
+    None
+}
+
+/// A capture saved by Oculi says where it came from inside the PNG. That
+/// counts when the client sent nothing of its own, and only if it would pass.
+pub(crate) fn fill_from_png(source: &mut NewSource, kind: Kind, png: &[u8]) {
+    let said = [&source.url, &source.document, &source.application, &source.window_title];
+    if kind != Kind::Image || said.iter().any(|f| f.is_some()) {
+        return;
+    }
+    let Some(embedded) = png_source(png).and_then(|t| serde_json::from_slice::<Embedded>(t).ok())
+    else {
+        return;
+    };
+    let mut filled = source.clone();
+    filled.application = embedded.application;
+    filled.window_title = embedded.window_title;
+    filled.url = embedded.url;
+    filled.document = embedded.document;
+    filled.page = embedded.page;
+    filled.anchor = embedded.anchor;
+    filled.observed_by = embedded.observed_by;
+    let long =
+        |t: &Option<String>, most: usize| t.as_ref().is_some_and(|t| t.chars().count() > most);
+    let too_long = long(&filled.application, 200) || long(&filled.window_title, 1000);
+    if !too_long && check(&mut filled, kind).is_ok() {
+        *source = filled;
+    }
+}
+
 /// What the client's own word is worth, before Cerebri has looked further.
 fn from_source(source: &NewSource, kind: Kind) -> Option<(Level, bool)> {
     let observed = source.observed_by.clone().unwrap_or_default();
@@ -567,6 +628,34 @@ mod tests {
                 "author": [{ "family": "Lee", "given": "Ana" }, { "literal": "Polymer Consortium" }],
             })
         );
+    }
+
+    #[test]
+    fn a_saved_capture_says_where_it_came_from() {
+        let text = br#"{"client":"oculi","captured_at":"x","application":"Skim","document":"file:///p.pdf","page":3,"observed_by":{"document":"app_script"}}"#;
+        let png = |text: &[u8]| {
+            let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut body = b"dev.corporis.source\0\0\0\0\0".to_vec();
+            body.extend_from_slice(text);
+            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            out.extend_from_slice(b"iTXt");
+            out.extend_from_slice(&body);
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(&[0, 0, 0, 0, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82]);
+            out
+        };
+        let mut source = NewSource::new("cerebri");
+        fill_from_png(&mut source, Kind::Image, &png(text));
+        assert_eq!((source.document.as_deref(), source.page), (Some("file:///p.pdf"), Some(3)));
+        assert_eq!(source.observed_by.unwrap().document, Some(ObservedBy::AppScript));
+
+        // What the client said wins; what would not pass is left out.
+        let mut said = NewSource { url: Some("https://a.org".into()), ..NewSource::new("x") };
+        fill_from_png(&mut said, Kind::Image, &png(text));
+        assert_eq!(said.document, None);
+        let mut bad = NewSource::new("x");
+        fill_from_png(&mut bad, Kind::Image, &png(br#"{"page":3}"#));
+        assert_eq!(bad.page, None);
     }
 
     #[test]

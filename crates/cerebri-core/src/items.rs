@@ -378,6 +378,11 @@ impl Library {
         mut file: Option<Upload>,
         shelf: Shelf,
     ) -> Result<Saved> {
+        if let Some(file) = file.as_ref().filter(|f| f.media_type == "image/png")
+            && let Ok(png) = std::fs::read(file.path())
+        {
+            provenance::fill_from_png(&mut new.source, new.kind, &png);
+        }
         check(&mut new, file.as_ref().map(|f| f.media_type))?;
         if let (Some(sent), Some(file)) = (&new.sha256, &file)
             && *sent != file.sha256

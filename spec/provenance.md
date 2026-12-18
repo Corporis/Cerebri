@@ -54,10 +54,15 @@ is a hint, not an address.
 
 ## Working it out
 
-1. **Address.** The saved page's own metadata first: `citation_doi`,
-   `citation_arxiv_id`, Dublin Core and Highwire tags, then a DOI in the address
-   itself. Only if none, Crossref by title. Pages are read from the snapshot, so
-   nothing is fetched twice.
+1. **Address.** The page's own metadata first: `citation_doi`,
+   `citation_arxiv_id`, Dublin Core and Highwire tags, then a DOI or arXiv id in
+   the address itself. Only if none, Crossref by title. A saved link is read once,
+   by its `page` stage. A capture with an address gets a `source` stage, which
+   uses the address alone if it names a work, else fetches the page once, through
+   the same public-only fetcher and without keeping it. A page that cannot be
+   read, or names no work, leaves the capture as the client saw it. Works are
+   matched by DOI, then arXiv id; an identifier another work already has stays
+   with that work.
 2. **File.** A `zotero://` link names its item. A `file://` path is looked up
    among Zotero's attachments, then by the PDF's own DOI.
 3. **Page.** If the client sent none, the item's recognised text is matched

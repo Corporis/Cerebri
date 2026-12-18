@@ -453,7 +453,10 @@ impl Library {
             .execute(&mut *db)
             .await?;
         }
-        let stages = Stage::for_kind(new.kind, file.is_some());
+        let mut stages = Stage::for_kind(new.kind, file.is_some()).to_vec();
+        if new.kind != Kind::Link && given(&new.source.url).is_some() {
+            stages.push(Stage::Source);
+        }
         for stage in stages {
             sqlx::query("INSERT INTO jobs (item_id, stage, updated_ms) VALUES (?, ?, ?)")
                 .bind(row)

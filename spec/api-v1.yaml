@@ -702,7 +702,7 @@ components:
 
     StageName:
       type: string
-      enum: [page, hash, thumbnail, properties, text, understanding, text_embedding, related, snapshot]
+      enum: [page, hash, thumbnail, properties, text, understanding, text_embedding, related, snapshot, source]
     StageState:
       type: string
       enum: [waiting, running, done, failed, skipped, cancelled]

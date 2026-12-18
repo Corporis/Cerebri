@@ -3,6 +3,7 @@
 
 mod access;
 mod agents;
+mod citation;
 mod collections;
 mod files;
 mod highlights;

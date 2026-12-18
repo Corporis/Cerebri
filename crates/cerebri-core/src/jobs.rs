@@ -10,9 +10,11 @@ use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 use url::Url;
 
+use crate::citation::{self, Citation};
 use crate::ocr::{Line, Pdf, Reader, Sheet};
 use crate::page::{Failure, Page};
 use crate::picture::{self, Color};
+use crate::provenance;
 use crate::search::reindex;
 use crate::understanding::Understanding;
 use crate::{Error, Item, Kind, Library, Result, files, millis, page, snapshot};
@@ -31,6 +33,8 @@ pub enum Stage {
     Page,
     Snapshot,
     Understanding,
+    /// The publication behind the address a capture came from.
+    Source,
 }
 
 impl Stage {
@@ -86,7 +90,8 @@ enum Outcome {
     Text(Vec<Line>),
     Document(Pdf),
     PlainText(String),
-    Page(Page),
+    Page(Box<Page>),
+    Cited(Citation),
     Snapshot(String),
     /// Nothing to write down.
     Checked,
@@ -332,6 +337,9 @@ impl Library {
         if job.stage == Stage::Snapshot {
             return self.take_snapshot(job.item_id).await;
         }
+        if job.stage == Stage::Source {
+            return self.read_source(job.item_id).await;
+        }
         let Some(path) = self.locate(job.item_id).await.map_err(later)? else {
             return Err(Failure::Never("The original file is missing.".into()));
         };
@@ -422,7 +430,32 @@ impl Library {
             });
             made.await.ok();
         }
-        Ok(Outcome::Page(page))
+        Ok(Outcome::Page(Box::new(page)))
+    }
+
+    /// The address alone first; the page only if the address names nothing.
+    /// A page that cannot be read leaves the capture as it was.
+    async fn read_source(&self, item: i64) -> std::result::Result<Outcome, Failure> {
+        let url: Option<String> = sqlx::query_scalar("SELECT url FROM items WHERE id = ?")
+            .bind(item)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(later)?;
+        let Some(url) = url.and_then(|u| Url::parse(&u).ok()) else {
+            return Ok(Outcome::Skipped("There is no address."));
+        };
+        let from_address = citation::from_url(&url);
+        if from_address.names_a_work() {
+            return Ok(Outcome::Cited(from_address));
+        }
+        let Ok((url, html)) = self.fetcher.html(&url).await else {
+            return Ok(Outcome::Skipped("The page could not be read."));
+        };
+        let found = citation::read(&scraper::Html::parse_document(&html), &url);
+        if !found.names_a_work() {
+            return Ok(Outcome::Skipped("The page names no publication."));
+        }
+        Ok(Outcome::Cited(found))
     }
 
     /// Bytes that every part of Cerebri can decode.
@@ -629,6 +662,7 @@ impl Library {
                 .await?;
             }
             Outcome::Page(page) => {
+                let page = *page;
                 sqlx::query(
                     "INSERT OR REPLACE INTO pages (item_id, final_url, title, description, site, text)
                      VALUES (?, ?, ?, ?, ?, ?)",
@@ -641,6 +675,11 @@ impl Library {
                 .bind(page.text)
                 .execute(&mut *db)
                 .await?;
+                provenance::cited(db, item, &page.citation).await?;
+            }
+            Outcome::Cited(found) => {
+                provenance::cited(db, item, &found).await?;
+                return Ok(());
             }
         }
         reindex(db, item).await

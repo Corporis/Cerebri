@@ -6,8 +6,9 @@ use sqlx::SqliteConnection;
 use time::OffsetDateTime;
 use url::Url;
 
+use crate::citation::Citation;
 use crate::items::{Kind, NewSource};
-use crate::{Error, Item, Library, Result, rfc3339};
+use crate::{Error, Item, Library, Result, random_hex, rfc3339};
 
 const MOST_QUOTE: usize = 100_000;
 const MOST_AROUND: usize = 60;
@@ -193,6 +194,85 @@ pub(crate) async fn first(
     .bind(source.page.map(i64::from))
     .bind(anchor.map_err(|e| Error::Invalid(e.to_string()))?)
     .bind(rfc3339(OffsetDateTime::now_utc()))
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Finds the work a citation names, by DOI and then arXiv id, filling in what
+/// it lacks; or makes it.
+async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Option<i64>> {
+    let mut found: Option<i64> = None;
+    if let Some(doi) = &citation.doi {
+        found = sqlx::query_scalar("SELECT id FROM works WHERE doi = ?")
+            .bind(doi)
+            .fetch_optional(&mut *db)
+            .await?;
+    }
+    if found.is_none()
+        && let Some(arxiv) = &citation.arxiv
+    {
+        found = sqlx::query_scalar("SELECT id FROM works WHERE arxiv = ?")
+            .bind(arxiv)
+            .fetch_optional(&mut *db)
+            .await?;
+    }
+    let authors =
+        serde_json::to_string(&citation.authors).map_err(|e| Error::Invalid(e.to_string()))?;
+    if let Some(id) = found {
+        // An identifier another work already has stays with that work.
+        sqlx::query(
+            "UPDATE works SET
+               doi = coalesce(doi, (SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM works WHERE doi = ?1))),
+               arxiv = coalesce(arxiv, (SELECT ?2 WHERE NOT EXISTS (SELECT 1 FROM works WHERE arxiv = ?2))),
+               title = coalesce(title, ?3),
+               authors = CASE WHEN authors = '[]' THEN ?4 ELSE authors END,
+               year = coalesce(year, ?5)
+             WHERE id = ?6",
+        )
+        .bind(&citation.doi)
+        .bind(&citation.arxiv)
+        .bind(&citation.title)
+        .bind(&authors)
+        .bind(citation.year)
+        .bind(id)
+        .execute(db)
+        .await?;
+        return Ok(Some(id));
+    }
+    if !citation.names_a_work() {
+        return Ok(None);
+    }
+    let id = sqlx::query(
+        "INSERT INTO works (uid, doi, arxiv, title, authors, year) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(random_hex(12))
+    .bind(&citation.doi)
+    .bind(&citation.arxiv)
+    .bind(&citation.title)
+    .bind(&authors)
+    .bind(citation.year)
+    .execute(db)
+    .await?
+    .last_insert_rowid();
+    Ok(Some(id))
+}
+
+/// A page's own metadata named a work. The conclusion takes it, unless Zotero
+/// or the user has said more.
+pub(crate) async fn cited(db: &mut SqliteConnection, item: i64, citation: &Citation) -> Result<()> {
+    let Some(work) = work_for(db, citation).await? else { return Ok(()) };
+    sqlx::query(
+        "INSERT INTO provenances (item_id, level, by, work_id, url, updated_at)
+         SELECT id, 'matched', 'page_meta', ?, url, ? FROM items WHERE id = ?
+         ON CONFLICT (item_id) DO UPDATE SET
+           level = 'matched', by = 'page_meta', work_id = excluded.work_id,
+           updated_at = excluded.updated_at
+         WHERE provenances.level <> 'synced' AND NOT provenances.confirmed",
+    )
+    .bind(work)
+    .bind(rfc3339(OffsetDateTime::now_utc()))
+    .bind(item)
     .execute(db)
     .await?;
     Ok(())

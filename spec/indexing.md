@@ -31,7 +31,9 @@ off. Oculi marks the difference with `source.intent`: `automatic` or `explicit`.
 
 A link has two stages instead of 2 to 5: `snapshot`, which keeps the page as one file
 (architecture.md), and before it `page`, which fetches it and keeps title,
-description, main text and preview image.
+description, main text and preview image. Any other item whose source has an
+address also gets `source`, which looks for the publication behind it
+(provenance.md).
 
 Stages 2 to 5 run at once. Stage 6 waits for 5, because recognised text helps the
 model. Each stage updates the index in the transaction that stores its result, so

@@ -560,16 +560,16 @@ id = "PROV-WORK-001"
 title = "Items of the same publication share one work; browse and export by work"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P0, R4."
+status = "partial"
+note = "P0, R4. Items share a work by DOI or arXiv id; browsing and exporting by work are still to do."
 
 [[feature]]
 id = "PROV-DOI-001"
 title = "Find a saved page's DOI or arXiv id from its own metadata, then from Crossref"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P0, R1. Most pages saved from journals should carry a DOI; the share is to be set from real data."
+status = "partial"
+note = "P0, R1. From the page's citation tags and the address, for links and for captures with an address. Crossref is still to do. Most pages saved from journals should carry a DOI; the share is to be set from real data."
 
 [[feature]]
 id = "PROV-ZOTERO-001"

@@ -474,6 +474,74 @@ async fn a_link_is_saved_first_and_read_later() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn pages_of_one_paper_share_its_work() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let token = service.token(&[Scope::ItemsWrite, Scope::ItemsRead]).await;
+    const PAPER: &str = r#"<title>A paper</title>
+        <meta name="citation_title" content="Attention Is All You Need">
+        <meta name="citation_author" content="Vaswani, Ashish">
+        <meta name="citation_publication_date" content="2017/06/12">
+        <meta name="citation_doi" content="10.5555/3295222.3295349">"#;
+    let site = axum::Router::new()
+        .route("/abstract", axum::routing::get(async || axum::response::Html(PAPER)))
+        .route("/full", axum::routing::get(async || axum::response::Html(PAPER)))
+        .route("/blog", axum::routing::get(async || axum::response::Html("<title>Notes</title>")));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, site).await.unwrap() });
+    let address = |path: &str| format!("http://127.0.0.1:{port}{path}");
+
+    let link = |key: &str, path: &str| {
+        let mut item = capture(key, EVENING);
+        item["kind"] = json!("link");
+        item["source"]["url"] = json!(address(path));
+        item
+    };
+    let shot = |key: &str, url: String| {
+        let mut item = capture(key, EVENING);
+        item["source"]["url"] = json!(url);
+        item["source"]["observed_by"] = json!({ "url": "app_script" });
+        item
+    };
+    let mut ids = Vec::new();
+    for (item, file) in [
+        (link("abstract-page", "/abstract"), None),
+        (link("full-text-page", "/full"), None),
+        (shot("shot-of-the-paper", address("/abstract")), Some(MIXED)),
+        (shot("shot-of-a-blog", address("/blog")), Some(MIXED)),
+        (shot("shot-of-arxiv", "https://arxiv.org/abs/1706.03762v7".into()), Some(MIXED)),
+    ] {
+        let saved = body(service.send(&token, &item, file).await).await;
+        ids.push(saved["id"].as_str().unwrap().to_owned());
+    }
+    service.finish_jobs().await;
+    let mut found = Vec::new();
+    for id in &ids {
+        let item = body(service.get(&token, &format!("/items/{id}")).await).await;
+        found.push(item["untrusted"]["provenance"].clone());
+    }
+
+    let work = &found[0]["work"];
+    assert_eq!(work["doi"], "10.5555/3295222.3295349");
+    assert_eq!(
+        (&work["title"], &work["year"]),
+        (&json!("Attention Is All You Need"), &json!(2017))
+    );
+    assert_eq!(work["authors"], json!(["Vaswani, Ashish"]));
+    assert_eq!((&found[0]["level"], &found[0]["by"]), (&json!("matched"), &json!("page_meta")));
+    assert_eq!(found[1]["work"]["id"], work["id"]);
+    assert_eq!(found[2]["work"]["id"], work["id"]);
+    // A page that names no paper leaves the capture as the client saw it.
+    assert_eq!((&found[3]["level"], &found[3]["work"]), (&json!("captured"), &Value::Null));
+    // arXiv is known from the address, without a fetch.
+    assert_eq!(found[4]["work"]["arxiv"], "1706.03762");
+    let status = body(service.get(&token, &format!("/items/{}/status", ids[3])).await).await;
+    let source = status["stages"].as_array().unwrap().iter().find(|s| s["stage"] == "source");
+    assert_eq!(source.unwrap()["state"], "skipped");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_users_words_stay_and_are_found() {
     let folder = TempDir::new().unwrap();
     let service = start(folder.path()).await;

@@ -24,8 +24,10 @@ at hand.
 Oculi and Hepatis share nothing with Cerebri but `api-v1.yaml`. The shape they
 record is `NewSource`; on the pasteboard it travels as the type
 `dev.corporis.source` holding one `NewSource` as JSON, which Oculi writes,
-Hepatis keeps and pastes back, and the Mac app reads when something is pasted
-into it (R1).
+Hepatis keeps and pastes back. When something is pasted into Cerebri, the page
+asks the service, which runs on the same Mac, what the pasteboard says
+(`/app/pasteboard-source`): that type, else Chromium's source address. The page
+puts it in the new item's source, where it is checked like any client's (R1).
 
 All of it is sent only once the user turned it on in the client.
 

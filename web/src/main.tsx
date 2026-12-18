@@ -20,7 +20,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { createRoot } from "react-dom/client";
 
 import "./style.css";
-import { type Adding, add, call, fromText, get, localDay, type Overview, Refused } from "./api";
+import { type Adding, add, call, fromText, get, localDay, type Overview, pastedFrom, type PastedFrom, Refused } from "./api";
 import { ApprovalDialog, SentenceButton } from "./agents";
 import { Detail } from "./detail";
 import { Picked } from "./grid";
@@ -156,12 +156,12 @@ function App() {
   }, [pulse, client]);
 
   const send = useCallback(
-    async (things: Adding[]) => {
+    async (things: Adding[], from: PastedFrom | null = null) => {
       let saved = 0;
       let problem = "";
       for (const thing of things) {
         try {
-          await add(thing);
+          await add(thing, false, from);
           saved += 1;
         } catch (e) {
           if (e instanceof Refused && e.code === "already_saved" && things.length === 1) {
@@ -172,7 +172,7 @@ function App() {
               second: {
                 label: "Save Again",
                 run: () =>
-                  void add(thing, true).then(
+                  void add(thing, true, from).then(
                     () => client.invalidateQueries(),
                     (e: Error) => notice({ text: e.message, bad: true }),
                   ),
@@ -198,7 +198,10 @@ function App() {
       return text ? [text] : [];
     };
     const paste = (e: ClipboardEvent) => {
-      if (!typing(e)) send(take(e.clipboardData));
+      if (typing(e)) return;
+      // Read now: the clipboard's data are gone once the event is over.
+      const things = take(e.clipboardData);
+      void pastedFrom().then((from) => send(things, from));
     };
     const key = (e: KeyboardEvent) => {
       if (e.metaKey && e.key === "k") {

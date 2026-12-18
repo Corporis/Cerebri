@@ -528,6 +528,8 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "image",
+ "objc2-app-kit",
+ "objc2-foundation",
  "reqwest",
  "rust-embed",
  "serde",

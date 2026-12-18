@@ -600,8 +600,8 @@ id = "PROV-PASTE-001"
 title = "Pasting into the Mac app keeps the source on the pasteboard (dev.corporis.source, Chromium, Safari)"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P1, R1. Oculi writes dev.corporis.source; Hepatis keeps it."
+status = "partial"
+note = "P1, R1. The service reads the pasteboard when the page is pasted into: dev.corporis.source, else Chromium's address. Safari's comes through Hepatis. Not yet tried by hand."
 
 [[feature]]
 id = "PROV-INFER-001"

@@ -222,17 +222,35 @@ async function kindOf(file: File): Promise<{ kind: Kind; url?: string }> {
 }
 
 /** `again`: also if the address is there already. */
-export async function add(what: Adding, again = false): Promise<Card> {
+/** Where a pasted thing came from, as the service reads it off the pasteboard. */
+export type PastedFrom = Record<string, unknown> & { captured_at?: string; url?: string };
+
+export async function pastedFrom(): Promise<PastedFrom | null> {
+  try {
+    return (await get<{ source: PastedFrom | null }>("/pasteboard-source")).source;
+  } catch {
+    return null;
+  }
+}
+
+export async function add(what: Adding, again = false, from: PastedFrom | null = null): Promise<Card> {
   const form = new FormData();
   const given = "file" in what ? await kindOf(what.file) : null;
+  const kind = given?.kind ?? ("url" in what ? "link" : "text");
+  // A link's address is the one pasted; where it was copied is not it.
+  const { url: fromUrl, captured_at, observed_by, ...rest } = from ?? {};
+  const seen = (observed_by ?? {}) as Record<string, unknown>;
+  if (kind === "link") delete seen.url;
   const item = {
     schema_version: 1,
-    kind: given?.kind ?? ("url" in what ? "link" : "text"),
+    kind,
     source: {
+      ...rest,
       client: "cerebri",
-      captured_at: localTime(),
+      captured_at: captured_at ?? localTime(),
       intent: "explicit",
-      url: "url" in what ? what.url : (given?.url ?? null),
+      url: "url" in what ? what.url : (given?.url ?? fromUrl ?? null),
+      ...(Object.keys(seen).length ? { observed_by: seen } : {}),
     },
     text: "text" in what ? what.text : null,
     idempotency_key: crypto.randomUUID(),

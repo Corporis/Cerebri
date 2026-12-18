@@ -703,6 +703,19 @@ async fn a_paper_lists_its_items_and_its_metadata() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_signed_in_page_asks_where_a_paste_came_from() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let url = format!("{}/app/pasteboard-source", service.base);
+    let stranger = service.http.get(&url).send().await.unwrap();
+    assert_eq!(stranger.status(), StatusCode::UNAUTHORIZED);
+    let cookie = service.cookie().await;
+    let answer = body(service.http.get(&url).header("cookie", &cookie).send().await.unwrap()).await;
+    // What it holds depends on this Mac's pasteboard; its shape does not.
+    assert!(answer.as_object().unwrap().contains_key("source"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_closed_zotero_is_said_plainly() {
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let zotero = format!("http://{}/api/users/0/", closed.local_addr().unwrap());

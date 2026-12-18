@@ -32,6 +32,7 @@ pub fn routes(app: App) -> Router<App> {
         .route("/items/{id}/reveal", post(reveal))
         .route("/items/{id}/open-source", post(open_source))
         .route("/works", get(works))
+        .route("/pasteboard-source", get(pasteboard_source))
         .route("/items/{id}/stages/{stage}", post(retry).delete(cancel))
         .route("/items/{id}/view", get(view))
         .route("/items/{id}/snapshot", get(snapshot))
@@ -511,6 +512,11 @@ async fn open_source(State(app): State<App>, Path(id): Path<String>) -> Reply<St
         tokio::process::Command::new("/usr/bin/open").arg(link.as_str()).status().await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Where the thing being pasted came from, read off the pasteboard on this Mac.
+async fn pasteboard_source() -> Json<Value> {
+    Json(json!({ "source": crate::pasteboard::source() }))
 }
 
 async fn works(State(app): State<App>) -> Reply<Json<Value>> {

@@ -27,6 +27,11 @@ tracing.workspace = true
 tracing-subscriber = "0.3"
 url = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Only to read where a paste came from (pasteboard.rs); no unsafe.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
+
 [dev-dependencies]
 image.workspace = true
 tempfile.workspace = true

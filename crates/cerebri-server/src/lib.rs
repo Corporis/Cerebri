@@ -5,6 +5,7 @@ mod api;
 mod app;
 pub mod client;
 pub mod mcp;
+mod pasteboard;
 mod reply;
 #[cfg(test)]
 mod tests;

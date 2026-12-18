@@ -552,8 +552,8 @@ id = "PROV-SOURCE-001"
 title = "Keep what a client saw at capture, and how it saw each part, unchanged beside the item"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P0, R1 and R4. api-v1.yaml accepts document, page, anchor and observed_by; the service ignores them for now."
+status = "done"
+note = "P0, R1 and R4. The first conclusion comes from the source alone; works come with PROV-DOI-001 and PROV-ZOTERO-001."
 
 [[feature]]
 id = "PROV-WORK-001"

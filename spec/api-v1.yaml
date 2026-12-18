@@ -749,6 +749,14 @@ components:
               page:
                 description: Of a PDF, counted from 0.
                 type: [integer, 'null']
+        provenance:
+          description: |
+            Where Cerebri concludes it came from, kept apart from what the client
+            sent. Only when reading one item. Its titles and names come from
+            saved pages.
+          anyOf:
+            - { $ref: '#/components/schemas/Provenance' }
+            - { type: 'null' }
 
     ItemSummary:
       type: object
@@ -787,11 +795,6 @@ components:
               description: The latest model result, kept apart from what the user wrote.
               anyOf:
                 - { $ref: '#/components/schemas/Result' }
-                - { type: 'null' }
-            provenance:
-              description: Where Cerebri concludes it came from, kept apart from what the client sent.
-              anyOf:
-                - { $ref: '#/components/schemas/Provenance' }
                 - { type: 'null' }
 
     Provenance:

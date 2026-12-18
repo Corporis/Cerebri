@@ -11,6 +11,7 @@ mod jobs;
 pub mod ocr;
 pub mod page;
 pub mod picture;
+mod provenance;
 pub mod query;
 mod search;
 mod snapshot;
@@ -38,6 +39,7 @@ pub use items::{
     kind_of_name,
 };
 pub use jobs::{JobView, Stage, State};
+pub use provenance::{Anchor, Level, Observed, ObservedBy, Provenance, Work};
 pub use search::{Filter, Hit, MatchedIn, Page};
 pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{

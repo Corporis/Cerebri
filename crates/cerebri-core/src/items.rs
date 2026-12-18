@@ -12,6 +12,7 @@ use url::Url;
 use crate::jobs::Stage;
 use crate::ocr::Line;
 use crate::picture::{Color, Lab};
+use crate::provenance::{self, Anchor, Observed};
 use crate::search::{ITEM_COLUMNS, reindex};
 use crate::understanding::queue_understanding;
 use crate::{Error, Library, Result, Upload, files, hex, millis, picture, random_hex, rfc3339};
@@ -66,6 +67,35 @@ pub struct NewSource {
     pub url: Option<String>,
     #[serde(default)]
     pub device: Option<String>,
+    // Left out when empty, so that a request repeated across an upgrade hashes
+    // the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_by: Option<Observed>,
+}
+
+impl NewSource {
+    /// Taken now, saved by a setting, with nothing else known.
+    pub fn new(client: &str) -> Self {
+        NewSource {
+            client: client.into(),
+            captured_at: OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc()),
+            intent: Intent::Automatic,
+            application: None,
+            window_title: None,
+            url: None,
+            device: None,
+            document: None,
+            page: None,
+            anchor: None,
+            observed_by: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -112,6 +142,12 @@ pub struct Item {
     pub application: Option<String>,
     pub window_title: Option<String>,
     pub device: Option<String>,
+    /// What the client saw: the file, its page from 0, and as JSON the words
+    /// taken and how each field was seen.
+    pub document: Option<String>,
+    pub page: Option<i64>,
+    pub anchor: Option<String>,
+    pub observed_by: Option<String>,
     pub trashed_at: Option<String>,
     pub path: Option<String>,
     pub sha256: Option<String>,
@@ -242,12 +278,14 @@ fn check(new: &mut NewItem, media_type: Option<&str>) -> Result<()> {
         ("source.window_title", &new.source.window_title, 1000),
         ("source.url", &new.source.url, 8000),
         ("source.device", &new.source.device, 200),
+        ("source.document", &new.source.document, 8000),
     ] {
         if long(text, max) {
             return Err(Error::Invalid(format!("{name} is longer than {max} characters")));
         }
     }
     new.metadata.tags = clean_tags(&new.metadata.tags)?;
+    provenance::check(&mut new.source, new.kind)?;
     match new.kind {
         Kind::Image | Kind::Pdf | Kind::File => {
             let Some(given) = media_type else { return wrong("this kind needs a file") };
@@ -375,8 +413,9 @@ impl Library {
         let now = OffsetDateTime::now_utc();
         let row = sqlx::query(
             "INSERT INTO items (uid, kind, title, note, body, url, captured_at, captured_ms, day,
-               saved_at, saved_ms, client, intent, application, window_title, device)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               saved_at, saved_ms, client, intent, application, window_title, device, document,
+               page, anchor, observed_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&uid)
         .bind(new.kind)
@@ -394,10 +433,15 @@ impl Library {
         .bind(given(&new.source.application))
         .bind(given(&new.source.window_title))
         .bind(given(&new.source.device))
+        .bind(&new.source.document)
+        .bind(new.source.page.map(i64::from))
+        .bind(json(&new.source.anchor)?)
+        .bind(json(&new.source.observed_by)?)
         .execute(&mut *db)
         .await?
         .last_insert_rowid();
         set_tags(&mut db, row, &new.metadata.tags).await?;
+        provenance::first(&mut db, row, &new.source, new.kind).await?;
         if let Some(token) = token {
             sqlx::query(
                 "INSERT INTO requests (token_id, key, content_hash, item_id) VALUES (?, ?, ?, ?)",
@@ -853,6 +897,10 @@ pub fn kind_of_name(path: &Path) -> &'static str {
 /// Empty text means nothing was given.
 fn given(text: &Option<String>) -> Option<&str> {
     text.as_deref().map(str::trim).filter(|t| !t.is_empty())
+}
+
+fn json<T: Serialize>(value: &Option<T>) -> Result<Option<String>> {
+    value.as_ref().map(serde_json::to_string).transpose().map_err(|e| Error::Invalid(e.to_string()))
 }
 
 fn shelve(shelf: Shelf, at: OffsetDateTime, name: Option<&str>) -> Result<(PathBuf, String)> {

@@ -145,13 +145,72 @@ async fn the_published_sample_is_accepted() {
     let folder = TempDir::new().unwrap();
     let service = start(folder.path()).await;
     let token = service.token(&[Scope::ItemsWrite]).await;
-    let sample = include_str!("../../../spec/fixtures/new-capture.json");
-    let mut item: Value = serde_json::from_str(sample).unwrap();
-    if !item["sha256"].is_null() {
-        item["sha256"] = Value::Null; // It belongs to another image.
+    for sample in [
+        include_str!("../../../spec/fixtures/new-capture.json"),
+        include_str!("../../../spec/fixtures/new-capture-with-source.json"),
+    ] {
+        let mut item: Value = serde_json::from_str(sample).unwrap();
+        if !item["sha256"].is_null() {
+            item["sha256"] = Value::Null; // It belongs to another image.
+        }
+        let response = service.send(&token, &item, Some(MIXED)).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
     }
-    let response = service.send(&token, &item, Some(MIXED)).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_capture_keeps_where_it_came_from() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let token = service.token(&[Scope::ItemsWrite, Scope::ItemsRead]).await;
+    let with_source = |key: &str, source: Value| {
+        let mut item = capture(key, EVENING);
+        for (name, value) in source.as_object().unwrap() {
+            item["source"][name] = value.clone();
+        }
+        item
+    };
+    let read = async |item: &Value| {
+        let saved = body(service.send(&token, item, Some(MIXED)).await).await;
+        let id = saved["id"].as_str().unwrap().to_owned();
+        body(service.get(&token, &format!("/items/{id}")).await).await
+    };
+
+    let page = with_source(
+        "from-a-page",
+        json!({
+            "url": "https://example.org/paper",
+            "anchor": { "exact": "attention is all", "prefix": "the ", "suffix": null },
+            "observed_by": { "url": "app_script", "anchor": "app_script" },
+        }),
+    );
+    let item = read(&page).await;
+    keep("Item", "with-source", &item);
+    let found = &item["untrusted"]["provenance"];
+    assert_eq!(
+        (&found["level"], &found["by"], &found["confirmed"]),
+        (&json!("captured"), &json!("client"), &json!(false))
+    );
+    assert_eq!(found["open_url"], "https://example.org/paper#:~:text=the-,attention%20is%20all");
+    assert_eq!(found["work"], Value::Null);
+
+    let reader = with_source(
+        "from-a-reader",
+        json!({
+            "document": "zotero://open-pdf/library/items/ABCD1234",
+            "page": 3,
+            "observed_by": { "document": "accessibility", "page": "app_script" },
+        }),
+    );
+    let found = &read(&reader).await["untrusted"]["provenance"];
+    assert_eq!((&found["level"], &found["page"]), (&json!("captured"), &json!(3)));
+    assert_eq!(found["open_url"], "zotero://open-pdf/library/items/ABCD1234?page=4");
+
+    // A client that does not say how it saw the address only hints at it.
+    let hinted = with_source("hinted-only", json!({ "url": "https://example.org/other" }));
+    assert_eq!(read(&hinted).await["untrusted"]["provenance"]["level"], "matched");
+    let nothing = read(&capture("nothing-said", EVENING)).await;
+    assert_eq!(nothing["untrusted"]["provenance"], Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -331,6 +390,18 @@ async fn bad_requests_save_nothing() {
         (with("/kind", json!("link")), None, 400),
         (with("/kind", json!("text")), None, 400),
         (with("/kind", json!("pdf")), None, 400),
+        (with("/source/document", json!("https://example.org/a.pdf")), Some(MIXED), 400),
+        (with("/source/page", json!(3)), Some(MIXED), 400),
+        (with("/source/page", json!(-1)), Some(MIXED), 400),
+        (with("/source/url", json!("javascript:alert(1)")), Some(MIXED), 400),
+        (with("/source/anchor", json!({ "exact": " " })), Some(MIXED), 400),
+        (
+            with("/source/anchor", json!({ "exact": "a", "prefix": "x".repeat(61) })),
+            Some(MIXED),
+            400,
+        ),
+        (with("/source/observed_by", json!({ "device": "user" })), Some(MIXED), 400),
+        (with("/source/observed_by", json!({ "url": "guess" })), Some(MIXED), 400),
         (good.clone(), None, 400),
         (good.clone(), Some(b"%PDF-1.7 not an image".as_slice()), 415),
     ] {

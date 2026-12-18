@@ -14,7 +14,6 @@ use cerebri_core::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use time::OffsetDateTime;
 
 use crate::app::{App, MAX_UPLOAD};
 use crate::reply::{Failure, Reply};
@@ -178,15 +177,7 @@ async fn single_file(
     let new = NewItem {
         schema_version: 1,
         kind: Kind::Link,
-        source: NewSource {
-            client: "singlefile".into(),
-            captured_at: OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc()),
-            intent: Intent::Explicit,
-            application: None,
-            window_title: None,
-            url,
-            device: None,
-        },
+        source: NewSource { intent: Intent::Explicit, url, ..NewSource::new("singlefile") },
         metadata: NewMetadata::default(),
         text: None,
         sha256: None,
@@ -311,6 +302,7 @@ async fn read(
     value["untrusted"]["text_in_image"] = json!(item.image_text);
     value["untrusted"]["text"] = json!(item.reading());
     value["untrusted"]["highlights"] = json!(app.library.highlights(&item).await?);
+    value["untrusted"]["provenance"] = json!(app.library.provenance(&item).await?);
     Ok(Json(value))
 }
 

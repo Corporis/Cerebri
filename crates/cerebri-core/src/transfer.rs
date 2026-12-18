@@ -159,13 +159,10 @@ impl Library {
                 schema_version: 1,
                 kind: if thing.url.is_some() { Kind::Link } else { Kind::Text },
                 source: NewSource {
-                    client: "import".into(),
                     captured_at: thing.at.unwrap_or_else(OffsetDateTime::now_utc),
                     intent: Intent::Explicit,
-                    application: None,
-                    window_title: None,
                     url: thing.url,
-                    device: None,
+                    ..NewSource::new("import")
                 },
                 metadata: NewMetadata {
                     title: thing.title.map(|t| page::cut(t, 500)),
@@ -309,6 +306,10 @@ impl Library {
                 "note": item.note, "text": item.body, "url": item.url, "tags": item.tags(),
                 "captured_at": item.captured_at, "saved_at": item.saved_at, "client": item.client,
                 "application": item.application, "window_title": item.window_title, "device": item.device,
+                "source": { "document": item.document, "page": item.page,
+                    "anchor": item.anchor.as_deref().and_then(|a| serde_json::from_str::<Value>(a).ok()),
+                    "observed_by": item.observed_by.as_deref().and_then(|o| serde_json::from_str::<Value>(o).ok()) },
+                "provenance": self.provenance(&item).await?,
                 "archived": item.archived, "trashed_at": item.trashed_at, "private": item.private,
                 "sha256": item.sha256, "media_type": item.media_type,
                 "page": { "title": item.page_title, "description": item.page_description,

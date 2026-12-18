@@ -14,10 +14,10 @@ use cerebri_core::{Bulk, Edit, Filter, Item, JobView, Kind, NewHighlight, Scope,
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::agents;
 use crate::api::read_form;
 use crate::app::App;
 use crate::reply::{Failure, Reply};
+use crate::{agents, zotero};
 
 const COOKIE: &str = "cerebri_session";
 
@@ -56,6 +56,7 @@ pub fn routes(app: App) -> Router<App> {
         .route("/tokens/{id}", delete(revoke_token))
         .route("/rebuild-index", post(rebuild))
         .merge(agents::routes())
+        .merge(zotero::routes())
         .route_layer(middleware::from_fn_with_state(app, signed_in))
         .route("/session", post(sign_in))
         .fallback(async || Failure::not_found())

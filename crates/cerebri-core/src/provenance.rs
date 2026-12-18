@@ -201,7 +201,11 @@ pub(crate) async fn first(
 
 /// Finds the work a citation names, by DOI and then arXiv id, filling in what
 /// it lacks; or makes it.
-async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Option<i64>> {
+async fn work_for(
+    db: &mut SqliteConnection,
+    citation: &Citation,
+    zotero_key: Option<&str>,
+) -> Result<Option<i64>> {
     let mut found: Option<i64> = None;
     if let Some(doi) = &citation.doi {
         found = sqlx::query_scalar("SELECT id FROM works WHERE doi = ?")
@@ -217,6 +221,14 @@ async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Opti
             .fetch_optional(&mut *db)
             .await?;
     }
+    if found.is_none()
+        && let Some(key) = zotero_key
+    {
+        found = sqlx::query_scalar("SELECT id FROM works WHERE zotero_key = ?")
+            .bind(key)
+            .fetch_optional(&mut *db)
+            .await?;
+    }
     let authors =
         serde_json::to_string(&citation.authors).map_err(|e| Error::Invalid(e.to_string()))?;
     if let Some(id) = found {
@@ -227,7 +239,9 @@ async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Opti
                arxiv = coalesce(arxiv, (SELECT ?2 WHERE NOT EXISTS (SELECT 1 FROM works WHERE arxiv = ?2))),
                title = coalesce(title, ?3),
                authors = CASE WHEN authors = '[]' THEN ?4 ELSE authors END,
-               year = coalesce(year, ?5)
+               year = coalesce(year, ?5),
+               zotero_key = coalesce(zotero_key,
+                 (SELECT ?7 WHERE NOT EXISTS (SELECT 1 FROM works WHERE zotero_key = ?7)))
              WHERE id = ?6",
         )
         .bind(&citation.doi)
@@ -236,15 +250,17 @@ async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Opti
         .bind(&authors)
         .bind(citation.year)
         .bind(id)
+        .bind(zotero_key)
         .execute(db)
         .await?;
         return Ok(Some(id));
     }
-    if !citation.names_a_work() {
+    if !citation.names_a_work() && zotero_key.is_none() {
         return Ok(None);
     }
     let id = sqlx::query(
-        "INSERT INTO works (uid, doi, arxiv, title, authors, year) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO works (uid, doi, arxiv, title, authors, year, zotero_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(random_hex(12))
     .bind(&citation.doi)
@@ -252,6 +268,7 @@ async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Opti
     .bind(&citation.title)
     .bind(&authors)
     .bind(citation.year)
+    .bind(zotero_key)
     .execute(db)
     .await?
     .last_insert_rowid();
@@ -261,7 +278,7 @@ async fn work_for(db: &mut SqliteConnection, citation: &Citation) -> Result<Opti
 /// A page's own metadata named a work. The conclusion takes it, unless Zotero
 /// or the user has said more.
 pub(crate) async fn cited(db: &mut SqliteConnection, item: i64, citation: &Citation) -> Result<()> {
-    let Some(work) = work_for(db, citation).await? else { return Ok(()) };
+    let Some(work) = work_for(db, citation, None).await? else { return Ok(()) };
     sqlx::query(
         "INSERT INTO provenances (item_id, level, by, work_id, url, updated_at)
          SELECT id, 'matched', 'page_meta', ?, url, ? FROM items WHERE id = ?
@@ -269,6 +286,26 @@ pub(crate) async fn cited(db: &mut SqliteConnection, item: i64, citation: &Citat
            level = 'matched', by = 'page_meta', work_id = excluded.work_id,
            updated_at = excluded.updated_at
          WHERE provenances.level <> 'synced' AND NOT provenances.confirmed",
+    )
+    .bind(work)
+    .bind(rfc3339(OffsetDateTime::now_utc()))
+    .bind(item)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Zotero named the publication of an annotation it gave.
+pub(crate) async fn synced(
+    db: &mut SqliteConnection,
+    item: i64,
+    citation: &Citation,
+    zotero_key: &str,
+) -> Result<()> {
+    let Some(work) = work_for(db, citation, Some(zotero_key)).await? else { return Ok(()) };
+    sqlx::query(
+        "UPDATE provenances SET level = 'synced', by = 'zotero', work_id = ?, updated_at = ?
+         WHERE item_id = ?",
     )
     .bind(work)
     .bind(rfc3339(OffsetDateTime::now_utc()))

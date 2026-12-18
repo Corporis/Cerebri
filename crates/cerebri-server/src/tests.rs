@@ -23,6 +23,11 @@ struct Service {
 }
 
 async fn start(folder: &Path) -> Service {
+    start_with(folder, None).await
+}
+
+/// With Zotero's local API somewhere else.
+async fn start_with(folder: &Path, zotero: Option<url::Url>) -> Service {
     let library = Library::open(
         &folder.join("files"),
         &folder.join("data"),
@@ -34,7 +39,10 @@ async fn start(folder: &Path) -> Service {
     let library = Arc::new(library);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let app = App::new(library.clone(), port, "/usr/local/bin/cerebri".into()).unwrap();
+    let mut app = App::new(library.clone(), port, "/usr/local/bin/cerebri".into()).unwrap();
+    if let Some(zotero) = zotero {
+        app.zotero = zotero;
+    }
     let router = app.clone().router();
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let http = Client::builder().no_proxy().build().unwrap();
@@ -539,6 +547,134 @@ async fn pages_of_one_paper_share_its_work() {
     let status = body(service.get(&token, &format!("/items/{}/status", ids[3])).await).await;
     let source = status["stages"].as_array().unwrap().iter().find(|s| s["stage"] == "source");
     assert_eq!(source.unwrap()["state"], "skipped");
+}
+
+/// Zotero's local API as it answered on a Mac with Zotero 10, cut down.
+fn zotero_site() -> axum::Router {
+    use axum::extract::Path as Key;
+    let annotation = |key: &str, kind: &str, text: &str, comment: &str, parent: &str, page: u32| {
+        json!({ "key": key, "version": 0, "data": {
+            "key": key, "version": 0, "itemType": "annotation", "parentItem": parent,
+            "annotationType": kind, "annotationText": text, "annotationComment": comment,
+            "annotationColor": "#ffd400", "annotationPageLabel": (page + 1).to_string(),
+            "annotationPosition": json!({ "pageIndex": page, "rects": [[1.0, 2.0, 3.0, 4.0]] }).to_string(),
+            "tags": [{ "tag": "review" }], "relations": {},
+            "dateAdded": "2026-09-08T08:45:41Z", "dateModified": "2026-09-08T08:45:41Z" } })
+    };
+    let annotations = json!([
+        annotation(
+            "HIGHLT01",
+            "highlight",
+            "zwitterionic polymers resist fouling",
+            "Key claim",
+            "ATTACH01",
+            9
+        ),
+        annotation("DRAWING1", "ink", "", "", "ATTACH01", 2),
+        annotation("NOTEONLY", "note", "", "Read the methods again", "ATTACH02", 0),
+        json!({ "key": "TOOLONG1", "data": { "key": "TOOLONG1", "itemType": "annotation",
+            "parentItem": "ATTACH02", "annotationType": "highlight", "annotationText": "words",
+            "tags": [{ "tag": "t".repeat(101) }] } }),
+    ]);
+    let items = json!({
+        "ATTACH01": { "key": "ATTACH01", "itemType": "attachment", "parentItem": "PAPER001",
+            "contentType": "application/pdf", "linkMode": "imported_url" },
+        "ATTACH02": { "key": "ATTACH02", "itemType": "attachment",
+            "contentType": "application/pdf", "linkMode": "imported_file" },
+        "PAPER001": { "key": "PAPER001", "itemType": "journalArticle", "title": "Antifouling polymers",
+            "creators": [{ "creatorType": "author", "firstName": "Ana", "lastName": "Lee" },
+                         { "creatorType": "author", "name": "Polymer Consortium" }],
+            "date": "2020-03-01", "DOI": "10.1021/ACS.CHEMREV.0C00001",
+            "url": "https://pubs.acs.org/doi/10.1021/acs.chemrev.0c00001", "extra": "" },
+    });
+    axum::Router::new()
+        .route(
+            "/api/users/0/items",
+            axum::routing::get(async move || {
+                ([("Total-Results", "4")], axum::Json(annotations.clone()))
+            }),
+        )
+        .route(
+            "/api/users/0/items/{key}",
+            axum::routing::get(async move |Key(key): Key<String>| match items.get(&key) {
+                Some(data) => Ok(axum::Json(json!({ "key": key, "data": data }))),
+                None => Err(StatusCode::NOT_FOUND),
+            }),
+        )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn zotero_annotations_come_in_once_with_their_paper() {
+    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let zotero = format!("http://{}/api/users/0/", site.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(site, zotero_site()).await.unwrap() });
+    let folder = TempDir::new().unwrap();
+    let service = start_with(folder.path(), Some(url::Url::parse(&zotero).unwrap())).await;
+    let cookie = service.cookie().await;
+    let sync = async || {
+        let url = format!("{}/app/zotero/sync", service.base);
+        let response = service.http.post(url).header("cookie", &cookie).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        body(response).await
+    };
+
+    assert_eq!(sync().await, json!({ "added": 2, "known": 0, "skipped": 2 }));
+    assert_eq!(sync().await, json!({ "added": 0, "known": 2, "skipped": 2 }));
+
+    let page = service.library.find(&cerebri_core::Filter::default(), 0, 10).await.unwrap();
+    assert_eq!(page.hits.len(), 2);
+    let highlight = page
+        .hits
+        .iter()
+        .find(|h| h.item.body.as_deref() == Some("zwitterionic polymers resist fouling"));
+    let highlight = &highlight.unwrap().item;
+    assert_eq!(
+        (highlight.note.as_deref(), highlight.tags()),
+        (Some("Key claim"), vec!["review".to_owned()])
+    );
+    let found = service.library.provenance(highlight).await.unwrap().unwrap();
+    assert_eq!(
+        (found.level, found.by.as_str(), found.page),
+        (cerebri_core::Level::Synced, "zotero", Some(9))
+    );
+    assert_eq!(
+        found.open_url.as_deref(),
+        Some("zotero://open-pdf/library/items/ATTACH01?annotation=HIGHLT01&page=10")
+    );
+    let work = found.work.unwrap();
+    assert_eq!(
+        (work.doi.as_deref(), work.zotero_key.as_deref()),
+        (Some("10.1021/acs.chemrev.0c00001"), Some("PAPER001"))
+    );
+    assert_eq!(work.authors, ["Lee, Ana", "Polymer Consortium"]);
+    assert_eq!((work.title.as_deref(), work.year), (Some("Antifouling polymers"), Some(2020)));
+
+    // A note without a paper above it keeps its place, and no work.
+    let note = page.hits.iter().find(|h| h.item.body.as_deref() == Some("Read the methods again"));
+    let found = service.library.provenance(&note.unwrap().item).await.unwrap().unwrap();
+    assert_eq!((found.level, found.work), (cerebri_core::Level::Synced, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_zotero_is_said_plainly() {
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let zotero = format!("http://{}/api/users/0/", closed.local_addr().unwrap());
+    drop(closed);
+    let folder = TempDir::new().unwrap();
+    let service = start_with(folder.path(), Some(url::Url::parse(&zotero).unwrap())).await;
+    let cookie = service.cookie().await;
+    let url = format!("{}/app/zotero", service.base);
+    let state = body(service.http.get(&url).header("cookie", &cookie).send().await.unwrap()).await;
+    assert_eq!(state["on"], false);
+    let turned = service.http.put(&url).header("cookie", &cookie).json(&json!({ "on": true }));
+    assert_eq!(body(turned.send().await.unwrap()).await["on"], true);
+
+    let response =
+        service.http.post(format!("{url}/sync")).header("cookie", &cookie).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(body(response).await["error"]["message"], "Zotero is not open.");
+    let state = body(service.http.get(&url).header("cookie", &cookie).send().await.unwrap()).await;
+    assert_eq!(state["last_error"], "Zotero is not open.");
 }
 
 #[tokio::test(flavor = "multi_thread")]

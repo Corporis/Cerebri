@@ -9,6 +9,7 @@ mod reply;
 #[cfg(test)]
 mod tests;
 mod ui;
+mod zotero;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -69,6 +70,7 @@ impl Service {
         for _ in 0..2 {
             tokio::spawn(library.clone().work());
         }
+        tokio::spawn(zotero::keep_in_step(app.clone()));
         Ok(Service { app, listener })
     }
 

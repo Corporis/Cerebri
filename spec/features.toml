@@ -576,8 +576,8 @@ id = "PROV-ZOTERO-001"
 title = "Bring in Zotero annotations and area images with their item, page and place"
 approach = "new"
 phase = "H"
-status = "todo"
-note = "P0, R2. Through Zotero's local API only, while Zotero runs."
+status = "partial"
+note = "P0, R2. Highlights and notes with words come in once, with paper and page, through Zotero's local API; tried on a real library (tests/real_zotero.rs). Area images and group libraries are still to do."
 
 [[feature]]
 id = "PROV-LEVEL-001"

@@ -19,6 +19,7 @@ mod snapshot;
 pub mod text;
 mod transfer;
 mod understanding;
+mod zotero;
 
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -46,6 +47,7 @@ pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{
     Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Model, Question, Understanding,
 };
+pub use zotero::{LOCAL_API as ZOTERO_LOCAL_API, ZoteroSettings, ZoteroSync};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

@@ -247,3 +247,12 @@ export function fromText(text: string): Adding | null {
   if (!trimmed) return null;
   return /^https?:\/\/\S+$/i.test(trimmed) ? { url: trimmed } : { text };
 }
+
+export type ZoteroSync = { added: number; known: number; skipped: number };
+
+export type ZoteroSettings = {
+  on: boolean;
+  last_sync: string | null;
+  last_result: ZoteroSync | null;
+  last_error: string | null;
+};

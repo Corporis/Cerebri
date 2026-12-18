@@ -14,6 +14,7 @@ use rust_embed::RustEmbed;
 
 use crate::reply::Failure;
 use crate::{api, ui};
+use url::Url;
 
 pub const MAX_UPLOAD: u64 = 100 << 20;
 
@@ -25,6 +26,8 @@ pub struct App {
     pub command_line: PathBuf,
     /// Good for one sign-in, then replaced.
     key: Arc<Mutex<String>>,
+    /// Zotero's local API.
+    pub zotero: Url,
 }
 
 #[derive(RustEmbed)]
@@ -43,7 +46,8 @@ fn new_key() -> String {
 
 impl App {
     pub fn new(library: Arc<Library>, port: u16, command_line: PathBuf) -> io::Result<Self> {
-        let app = App { library, port, command_line, key: Arc::new(Mutex::new(new_key())) };
+        let zotero = Url::parse(cerebri_core::ZOTERO_LOCAL_API).expect("the address is valid");
+        let app = App { library, port, command_line, key: Arc::new(Mutex::new(new_key())), zotero };
         app.write_link()?;
         Ok(app)
     }

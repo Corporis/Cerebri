@@ -30,3 +30,7 @@
   nothing is read; the next sync catches up. Its database is never opened.
 - **Zotero's current page.** No client can read the page open in Zotero's reader,
   nor in Preview; Cerebri finds it from the text (provenance.md).
+- **Area images from Zotero.** An area annotation has a page and a place but no
+  words, and the local API does not hand out its picture, which Zotero keeps in
+  its own cache folder. Left out until the owner uses them and decides.
+- **Zotero group libraries.** Only the user's own library is read so far.

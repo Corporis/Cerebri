@@ -124,7 +124,7 @@ fn tidy(text: &str, most: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(most).collect())
 }
 
-fn year_in(text: &str) -> Option<i64> {
+pub(crate) fn year_in(text: &str) -> Option<i64> {
     let digits: String = text.chars().skip_while(|c| !c.is_ascii_digit()).take(4).collect();
     digits.parse().ok().filter(|y| (1000..3000).contains(y))
 }

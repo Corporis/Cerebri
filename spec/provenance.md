@@ -85,8 +85,23 @@ Each step is a job (architecture.md), and a repeat replaces only its own result.
 
 ## Zotero (R2)
 
-Annotations and area images made in Zotero come in with item, page and place,
-as `synced`. Cerebri is not a reader and keeps no library of its own; the reading
-happens in Zotero. Cerebri reads it through Zotero's local API only, which needs
-Zotero running with "allow other apps" on; while it is closed, the next sync
-catches up. `zotero.sqlite` is never opened.
+Annotations made in Zotero come in as `synced`. Cerebri is not a reader and keeps
+no library of its own; the reading happens in Zotero.
+
+- **How.** Through Zotero's local API only (`127.0.0.1:23119`), which needs Zotero
+  open with "allow other applications on this computer to communicate with Zotero"
+  on. `zotero.sqlite` is never opened. While Zotero is closed nothing is read, and
+  Settings says so; the next sync catches up.
+- **When.** Off until the user turns it on in Settings; then every ten minutes,
+  and whenever the user chooses Sync Now. One sync at a time.
+- **What.** Every highlight, underline and note with words, from the user's own
+  library, becomes a text item: the words as its text, the comment as its note,
+  Zotero's tags as tags, `zotero://open-pdf/...?annotation=<key>` as its document,
+  the page and the words as its source. Its work is the publication above the PDF,
+  by DOI, arXiv id (from Zotero's Extra field) or Zotero key, with title, authors
+  and year. A PDF with nothing above it gives no work.
+- **Once.** An annotation is found again by its link, so it comes in once, and one
+  the user put in the trash does not come back. One that changes or goes away in
+  Zotero stays here as it came.
+- **Left out.** Drawings and areas, which have no words, and group libraries
+  (unresolved.md).

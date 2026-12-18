@@ -17,6 +17,7 @@ import { type Card, call, get, localDay, type Overview, type Stage, type State, 
 import { Masonry, Tile } from "./grid";
 import { AgentSection } from "./agents";
 import { TagSection, TransferSection } from "./organize";
+import { ZoteroSection } from "./sources";
 import { Button, clock, cx, dayName, Empty, Group, IconButton, Marked, origin, PLACES, Setting, useNotice } from "./parts";
 
 export type Filters = { kind?: string; from?: string; tag?: string; client?: string; folder?: string; color?: string };
@@ -629,6 +630,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
         )}
       </Group>
       <TagSection />
+      <ZoteroSection />
       <TransferSection />
       <Group title="Storage" note="Your originals are ordinary files. Nothing in this folder is changed after it is saved.">
         <Setting name="Files">

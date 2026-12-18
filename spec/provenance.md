@@ -82,4 +82,6 @@ Each step is a job (architecture.md), and a repeat replaces only its own result.
 
 Annotations and area images made in Zotero come in with item, page and place,
 as `synced`. Cerebri is not a reader and keeps no library of its own; the reading
-happens in Zotero. How Cerebri reads Zotero is open (unresolved.md).
+happens in Zotero. Cerebri reads it through Zotero's local API only, which needs
+Zotero running with "allow other apps" on; while it is closed, the next sync
+catches up. `zotero.sqlite` is never opened.

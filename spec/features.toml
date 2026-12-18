@@ -577,7 +577,7 @@ title = "Bring in Zotero annotations and area images with their item, page and p
 approach = "new"
 phase = "H"
 status = "todo"
-note = "P0, R2. How Zotero is read is open (unresolved.md)."
+note = "P0, R2. Through Zotero's local API only, while Zotero runs."
 
 [[feature]]
 id = "PROV-LEVEL-001"

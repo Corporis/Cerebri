@@ -25,8 +25,8 @@
 - **Repository.** Public or private on GitHub is not decided.
 - **Shares in the sources brief.** How many journal pages must carry a DOI, and how
   many old captures must find a right suggestion, is to be set from real data.
-- **How to read Zotero.** Its local API (Zotero running, "allow other apps" on),
-  a read-only copy of `zotero.sqlite`, or a small Zotero plugin that sends
-  annotations. Not decided.
+- **How to read Zotero: decided, its local API only** (2026-12-18). Zotero 7's
+  read-only API on this Mac, with "allow other apps" on. While Zotero is closed
+  nothing is read; the next sync catches up. Its database is never opened.
 - **Zotero's current page.** No client can read the page open in Zotero's reader,
   nor in Preview; Cerebri finds it from the text (provenance.md).

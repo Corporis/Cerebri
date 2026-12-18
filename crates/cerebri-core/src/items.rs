@@ -454,7 +454,10 @@ impl Library {
             .await?;
         }
         let mut stages = Stage::for_kind(new.kind, file.is_some()).to_vec();
-        if new.kind != Kind::Link && given(&new.source.url).is_some() {
+        // Not for an address Zotero gave: Zotero already said what it is.
+        let from_zotero = new.source.observed_by.as_ref().and_then(|o| o.url)
+            == Some(provenance::ObservedBy::Zotero);
+        if new.kind != Kind::Link && given(&new.source.url).is_some() && !from_zotero {
             stages.push(Stage::Source);
         }
         for stage in stages {

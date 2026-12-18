@@ -645,7 +645,7 @@ components:
             - { $ref: '#/components/schemas/Anchor' }
             - { type: 'null' }
         observed_by:
-          description: How the client saw each field it sent. A field without an entry counts as `window_list`.
+          description: How the client saw each field it sent. A field without an entry counts as `window_list`, except a link's own address, which the client chose to save.
           type: object
           additionalProperties: false
           properties:

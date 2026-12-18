@@ -180,7 +180,7 @@ struct Row {
 }
 
 /// Checks the fields of a source that say where it came from, and tidies them.
-pub(crate) fn check(source: &mut NewSource, kind: Kind) -> Result<()> {
+pub fn check(source: &mut NewSource, kind: Kind) -> Result<()> {
     let wrong = |text: &str| Err(Error::Invalid(text.to_owned()));
     source.document = source.document.take().map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
     if let Some(document) = &source.document {
@@ -337,6 +337,17 @@ async fn work_for(
 /// A page's own metadata named a work. The conclusion takes it, unless Zotero
 /// or the user has said more.
 pub(crate) async fn cited(db: &mut SqliteConnection, item: i64, citation: &Citation) -> Result<()> {
+    // Checked first, so that no work is made for a conclusion that stays.
+    let settled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM provenances
+           WHERE item_id = ? AND (level = 'synced' OR confirmed))",
+    )
+    .bind(item)
+    .fetch_one(&mut *db)
+    .await?;
+    if settled {
+        return Ok(());
+    }
     let Some(work) = work_for(db, citation, None).await? else { return Ok(()) };
     sqlx::query(
         "INSERT INTO provenances (item_id, level, by, work_id, url, updated_at)

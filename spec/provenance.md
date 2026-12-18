@@ -66,7 +66,9 @@ is a hint, not an address.
    the same public-only fetcher and without keeping it. A page that cannot be
    read, or names no work, leaves the capture as the client saw it. Works are
    matched by DOI, then arXiv id; an identifier another work already has stays
-   with that work.
+   with that work. An address Zotero gave gets no `source` stage: Zotero already
+   said what it is, and a conclusion that is `synced` or confirmed is never
+   replaced. arXiv's DOIs (`10.48550/arXiv.<id>`) also give the arXiv id.
 2. **File.** A `zotero://` link names its item. A `file://` path is looked up
    among Zotero's attachments, then by the PDF's own DOI.
 3. **Page.** If the client sent none, the item's recognised text is matched
@@ -100,14 +102,18 @@ no library of its own; the reading happens in Zotero.
   open with "allow other applications on this computer to communicate with Zotero"
   on. `zotero.sqlite` is never opened. While Zotero is closed nothing is read, and
   Settings says so; the next sync catches up.
-- **When.** Off until the user turns it on in Settings; then every ten minutes,
-  and whenever the user chooses Sync Now. One sync at a time.
+- **When.** Off until the user turns it on in Settings; then every ten minutes.
+  Sync Now brings annotations in once, whether it is on or not: the user asked.
+  One sync at a time. Only Zotero's own address is reached: no proxy, no
+  redirect, and only Zotero's eight-character keys go into a request.
 - **What.** Every highlight, underline and note with words, from the user's own
   library, becomes a text item: the words as its text, the comment as its note,
   Zotero's tags as tags, `zotero://open-pdf/...?annotation=<key>` as its document,
   the page and the words as its source. Its work is the publication above the PDF,
-  by DOI, arXiv id (from Zotero's Extra field) or Zotero key, with title, authors
-  and year. A PDF with nothing above it gives no work.
+  by DOI, arXiv id (from Archive ID, Extra, the address, or an arXiv DOI) or
+  Zotero key, with title, authors and year. A PDF with nothing above it gives no
+  work. An annotation that a stopped sync left without its paper gets it at the
+  next sync.
 - **Once.** An annotation is found again by its link, so it comes in once, and one
   the user put in the trash does not come back. One that changes or goes away in
   Zotero stays here as it came.

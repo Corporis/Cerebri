@@ -41,7 +41,9 @@ pub use items::{
     kind_of_name,
 };
 pub use jobs::{JobView, Stage, State};
-pub use provenance::{Anchor, Level, Observed, ObservedBy, Provenance, Work, WorkCount};
+pub use provenance::{
+    Anchor, Level, Observed, ObservedBy, Provenance, Work, WorkCount, check as check_source,
+};
 pub use search::{Filter, Hit, MatchedIn, Page};
 pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{

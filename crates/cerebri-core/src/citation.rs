@@ -24,6 +24,17 @@ impl Citation {
     pub fn names_a_work(&self) -> bool {
         self.doi.is_some() || self.arxiv.is_some()
     }
+
+    /// arXiv gives every preprint a DOI, `10.48550/arXiv.<id>`; the id is
+    /// taken from it, so that a page naming one and a library naming the
+    /// other find the same work.
+    pub fn completed(mut self) -> Self {
+        if self.arxiv.is_none() {
+            let id = self.doi.as_deref().and_then(|d| d.strip_prefix("10.48550/arxiv."));
+            self.arxiv = id.and_then(arxiv_id);
+        }
+        self
+    }
 }
 
 /// The first DOI in a text: `10.`, four to nine digits, `/`, then anything up
@@ -116,7 +127,7 @@ pub fn from_url(url: &Url) -> Citation {
     if host == "doi.org" || host == "dx.doi.org" || path.contains("/doi/") {
         found.doi = find_doi(path);
     }
-    found
+    found.completed()
 }
 
 fn tidy(text: &str, most: usize) -> Option<String> {
@@ -124,9 +135,12 @@ fn tidy(text: &str, most: usize) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(most).collect())
 }
 
+/// The first run of exactly four digits that is a year: `2017/06/12`,
+/// `12 June 2017`, `15/07/2021`.
 pub(crate) fn year_in(text: &str) -> Option<i64> {
-    let digits: String = text.chars().skip_while(|c| !c.is_ascii_digit()).take(4).collect();
-    digits.parse().ok().filter(|y| (1000..3000).contains(y))
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|run| run.len() == 4)
+        .find_map(|run| run.parse().ok().filter(|y| (1000..3000).contains(y)))
 }
 
 /// Reads the citation tags that journals, preprint servers and libraries put in
@@ -168,6 +182,7 @@ pub fn read(html: &Html, url: &Url) -> Citation {
 
     let address = from_url(url);
     Citation { doi: doi.or(address.doi), arxiv: arxiv.or(address.arxiv), title, authors, year }
+        .completed()
 }
 
 #[cfg(test)]
@@ -225,6 +240,24 @@ mod tests {
             Some("10.1038/nature14539")
         );
         assert!(!url("https://example.org/blog/10.1234/x").names_a_work());
+    }
+
+    #[test]
+    fn years_are_found_in_any_date() {
+        assert_eq!(year_in("2017/06/12"), Some(2017));
+        assert_eq!(year_in("12 June 2017"), Some(2017));
+        assert_eq!(year_in("15/07/2021"), Some(2021));
+        assert_eq!(year_in("Spring 12345"), None);
+        assert_eq!(year_in("n.d."), None);
+    }
+
+    #[test]
+    fn an_arxiv_doi_names_the_preprint() {
+        let found =
+            Citation { doi: Some("10.48550/arxiv.1706.03762".into()), ..Citation::default() };
+        assert_eq!(found.completed().arxiv.as_deref(), Some("1706.03762"));
+        let doi = from_url(&Url::parse("https://doi.org/10.48550/arXiv.1706.03762").unwrap());
+        assert_eq!(doi.arxiv.as_deref(), Some("1706.03762"));
     }
 
     #[test]

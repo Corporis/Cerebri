@@ -66,6 +66,8 @@ struct Data {
     doi: Option<String>,
     url: Option<String>,
     extra: Option<String>,
+    #[serde(rename = "archiveID")]
+    archive_id: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -97,9 +99,16 @@ struct Parent {
 impl Data {
     fn citation(&self) -> Citation {
         let doi = self.doi.as_deref().and_then(find_doi);
+        // Zotero keeps a preprint's id in Archive ID, older items in Extra.
         let from_extra = self.extra.as_deref().and_then(|extra| {
             extra.lines().find_map(|line| arxiv_id(line.trim().strip_prefix("arXiv:")?))
         });
+        let from_archive =
+            self.archive_id.as_deref().and_then(|a| arxiv_id(a.strip_prefix("arXiv:")?));
+        let from_address = self
+            .web_address()
+            .and_then(|u| Url::parse(&u).ok())
+            .and_then(|u| crate::citation::from_url(&u).arxiv);
         let authors = self
             .creators
             .iter()
@@ -115,11 +124,12 @@ impl Data {
             .collect();
         Citation {
             doi,
-            arxiv: from_extra,
+            arxiv: from_extra.or(from_archive).or(from_address),
             title: self.title.clone().filter(|t| !t.trim().is_empty()),
             authors,
             year: self.date.as_deref().and_then(year_in),
         }
+        .completed()
     }
 
     fn web_address(&self) -> Option<String> {
@@ -135,8 +145,10 @@ struct Zotero {
 
 impl Zotero {
     fn new(base: &Url) -> Result<Self> {
+        // Only ever the address given: no proxy, no redirect.
         let http = reqwest::Client::builder()
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| Error::Conflict(e.to_string()))?;
@@ -177,13 +189,19 @@ impl Zotero {
                 .map_err(|e| Error::Conflict(format!("Zotero's answer cannot be read: {e}")))?;
             let empty = page.is_empty();
             all.extend(page.into_iter().map(|e| e.data));
-            if empty || all.len() >= total.unwrap_or(0).min(MOST_ANNOTATIONS) {
+            // Without Total-Results, until a page comes back empty.
+            let all_there = total.is_some_and(|total| all.len() >= total);
+            if empty || all_there || all.len() >= MOST_ANNOTATIONS {
                 return Ok(all);
             }
         }
     }
 
     async fn item(&self, key: &str) -> Result<Data> {
+        // A key goes into the path, so it must be a key and nothing else.
+        if !is_key(key) {
+            return Err(Error::Conflict(format!("Zotero gave a key that is not one: {key}")));
+        }
         let (bytes, _) = self.get(&format!("items/{key}")).await?;
         let entry: Entry = serde_json::from_slice(&bytes)
             .map_err(|e| Error::Conflict(format!("Zotero's answer cannot be read: {e}")))?;
@@ -193,7 +211,7 @@ impl Zotero {
     /// The attachment an annotation is on, and the publication above it.
     async fn parent(&self, attachment: &str) -> Result<Parent> {
         let data = self.item(attachment).await?;
-        let publication = match data.parent_item.as_deref() {
+        let publication = match data.parent_item.as_deref().filter(|k| is_key(k)) {
             Some(top) => {
                 let top = self.item(top).await?;
                 Some((top.key.clone(), top.citation(), top.web_address()))
@@ -242,15 +260,29 @@ impl Library {
         let mut done = ZoteroSync::default();
         let mut parents: HashMap<String, Parent> = HashMap::new();
         for annotation in zotero.annotations().await? {
-            let attachment = annotation.parent_item.clone().unwrap_or_default();
+            let attachment =
+                annotation.parent_item.clone().filter(|k| is_key(k)).unwrap_or_default();
             // Found by its link, so an item in the trash does not come back.
-            let known: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM items WHERE client = 'zotero' AND document = ?)",
+            let known: Option<(i64, bool)> = sqlx::query_as(
+                "SELECT i.id, p.work_id IS NULL FROM items i
+                 LEFT JOIN provenances p ON p.item_id = i.id
+                 WHERE i.client = 'zotero' AND i.document = ?",
             )
             .bind(link(&attachment, &annotation.key))
-            .fetch_one(&self.pool)
+            .fetch_optional(&self.pool)
             .await?;
-            if known {
+            if let Some((row, without_work)) = known {
+                // A sync that stopped halfway left it without its paper.
+                if without_work && !attachment.is_empty() {
+                    if !parents.contains_key(&attachment) {
+                        parents.insert(attachment.clone(), zotero.parent(&attachment).await?);
+                    }
+                    if let Some((key, citation, _)) = &parents[&attachment].publication {
+                        let mut db = self.write().await?;
+                        provenance::synced(&mut db, row, citation, key).await?;
+                        db.commit().await?;
+                    }
+                }
                 done.known += 1;
                 continue;
             }
@@ -352,7 +384,44 @@ impl Library {
     }
 }
 
+/// Zotero's keys: eight capitals and digits.
+fn is_key(key: &str) -> bool {
+    key.len() == 8 && key.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
 /// Opens the annotation in Zotero's reader.
 fn link(attachment: &str, annotation: &str) -> String {
     format!("zotero://open-pdf/library/items/{attachment}?annotation={annotation}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_preprint_is_known_by_its_arxiv_id() {
+        let preprint = Data {
+            doi: Some("10.48550/arXiv.1706.03762".into()),
+            archive_id: Some("arXiv:1706.03762".into()),
+            date: Some("12 June 2017".into()),
+            ..Data::default()
+        };
+        let found = preprint.citation();
+        assert_eq!(found.arxiv.as_deref(), Some("1706.03762"));
+        assert_eq!(
+            (found.doi.as_deref(), found.year),
+            (Some("10.48550/arxiv.1706.03762"), Some(2017))
+        );
+        let by_address =
+            Data { url: Some("https://arxiv.org/abs/2101.00001v2".into()), ..Data::default() };
+        assert_eq!(by_address.citation().arxiv.as_deref(), Some("2101.00001"));
+    }
+
+    #[test]
+    fn only_keys_go_into_a_path() {
+        assert!(is_key("ABCD1234"));
+        for bad in ["//host/x", "abcd1234", "ABCD123", "ABCD12345", "ABCD/234"] {
+            assert!(!is_key(bad), "{bad}");
+        }
+    }
 }

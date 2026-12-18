@@ -648,6 +648,9 @@ async fn zotero_annotations_come_in_once_with_their_paper() {
     );
     assert_eq!(work.authors, ["Lee, Ana", "Polymer Consortium"]);
     assert_eq!((work.title.as_deref(), work.year), (Some("Antifouling polymers"), Some(2020)));
+    // Zotero said what it is; the publisher's page is not fetched for it.
+    let stages = service.library.jobs(highlight).await.unwrap();
+    assert!(stages.iter().all(|s| s.stage != cerebri_core::Stage::Source), "{stages:?}");
 
     // A note without a paper above it keeps its place, and no work.
     let note = page.hits.iter().find(|h| h.item.body.as_deref() == Some("Read the methods again"));

@@ -5,7 +5,7 @@ export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "capt
 export type State = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
 export interface Stage {
-  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "snapshot" | "understanding" | "source";
+  stage: "thumbnail" | "text" | "properties" | "hash" | "page" | "snapshot" | "understanding" | "source" | "details";
   state: State;
   attempts: number;
   error: string | null;

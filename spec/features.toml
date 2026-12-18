@@ -568,8 +568,8 @@ id = "PROV-DOI-001"
 title = "Find a saved page's DOI or arXiv id from its own metadata, then from Crossref"
 approach = "new"
 phase = "H"
-status = "partial"
-note = "P0, R1. From the page's citation tags and the address, for links and for captures with an address. Crossref is still to do. Most pages saved from journals should carry a DOI; the share is to be set from real data."
+status = "done"
+note = "P0, R1. From the page's citation tags and the address, for links and for captures with an address; Crossref fills title, authors and year of a bare DOI. Most pages saved from journals should carry a DOI; the share is to be set from real data."
 
 [[feature]]
 id = "PROV-ZOTERO-001"

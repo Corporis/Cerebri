@@ -365,6 +365,25 @@ pub(crate) async fn cited(db: &mut SqliteConnection, item: i64, citation: &Citat
     Ok(())
 }
 
+/// The DOI of the item's work, if the work still lacks its title.
+pub(crate) async fn wants_details(db: &mut SqliteConnection, item: i64) -> Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT w.doi FROM provenances p JOIN works w ON w.id = p.work_id
+         WHERE p.item_id = ? AND w.doi IS NOT NULL AND w.title IS NULL",
+    )
+    .bind(item)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// What Crossref said of a DOI goes into its work, where the work has nothing.
+pub(crate) async fn fill(db: &mut SqliteConnection, citation: &Citation) -> Result<()> {
+    if citation.doi.is_some() {
+        work_for(db, citation, None).await?;
+    }
+    Ok(())
+}
+
 /// Zotero named the publication of an annotation it gave.
 pub(crate) async fn synced(
     db: &mut SqliteConnection,

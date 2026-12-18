@@ -35,6 +35,8 @@ pub enum Stage {
     Understanding,
     /// The publication behind the address a capture came from.
     Source,
+    /// Title, authors and year of a work that has only its DOI.
+    Details,
 }
 
 impl Stage {
@@ -92,6 +94,7 @@ enum Outcome {
     PlainText(String),
     Page(Box<Page>),
     Cited(Citation),
+    Filled(Citation),
     Snapshot(String),
     /// Nothing to write down.
     Checked,
@@ -131,6 +134,21 @@ async fn read_file(path: PathBuf) -> std::result::Result<Outcome, Failure> {
 
 fn sheet_text(sheet: &Sheet) -> String {
     sheet.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// A work that has only its DOI gets a `details` stage on this item.
+async fn queue_details(db: &mut SqliteConnection, item: i64) -> Result<()> {
+    if provenance::wants_details(db, item).await?.is_some() {
+        sqlx::query(
+            "INSERT INTO jobs (item_id, stage, updated_ms) VALUES (?, 'details', ?)
+             ON CONFLICT (item_id, stage) DO NOTHING",
+        )
+        .bind(item)
+        .bind(millis(OffsetDateTime::now_utc()))
+        .execute(db)
+        .await?;
+    }
+    Ok(())
 }
 
 async fn keep_document(
@@ -340,6 +358,9 @@ impl Library {
         if job.stage == Stage::Source {
             return self.read_source(job.item_id).await;
         }
+        if job.stage == Stage::Details {
+            return self.find_details(job.item_id).await;
+        }
         let Some(path) = self.locate(job.item_id).await.map_err(later)? else {
             return Err(Failure::Never("The original file is missing.".into()));
         };
@@ -456,6 +477,18 @@ impl Library {
             return Ok(Outcome::Skipped("The page names no publication."));
         }
         Ok(Outcome::Cited(found))
+    }
+
+    /// Asks Crossref, once, for what a work with only a DOI lacks.
+    async fn find_details(&self, item: i64) -> std::result::Result<Outcome, Failure> {
+        let mut db = self.pool.acquire().await.map_err(later)?;
+        let doi = provenance::wants_details(&mut db, item).await.map_err(later)?;
+        drop(db);
+        let Some(doi) = doi else { return Ok(Outcome::Checked) };
+        match self.fetcher.crossref(&doi).await? {
+            Some(found) => Ok(Outcome::Filled(found)),
+            None => Ok(Outcome::Skipped("Crossref does not know this DOI.")),
+        }
     }
 
     /// Bytes that every part of Cerebri can decode.
@@ -676,11 +709,13 @@ impl Library {
                 .execute(&mut *db)
                 .await?;
                 provenance::cited(db, item, &page.citation).await?;
+                queue_details(db, item).await?;
             }
             Outcome::Cited(found) => {
                 provenance::cited(db, item, &found).await?;
-                return Ok(());
+                return queue_details(db, item).await;
             }
+            Outcome::Filled(found) => return provenance::fill(db, &found).await,
         }
         reindex(db, item).await
     }

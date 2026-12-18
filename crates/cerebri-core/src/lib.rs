@@ -5,6 +5,7 @@ mod access;
 mod agents;
 mod citation;
 mod collections;
+mod crossref;
 mod files;
 mod highlights;
 mod items;

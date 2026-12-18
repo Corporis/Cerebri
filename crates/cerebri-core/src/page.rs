@@ -103,6 +103,8 @@ fn allowed(url: &Url) -> bool {
 pub struct Fetcher {
     client: Client,
     private: bool,
+    /// Where DOIs are looked up (crossref.rs).
+    pub(crate) crossref: String,
 }
 
 impl Fetcher {
@@ -120,13 +122,19 @@ impl Fetcher {
             }))
             .build()
             .expect("the HTTP client starts");
-        Fetcher { client, private: false }
+        Fetcher { client, private: false, crossref: crate::crossref::CROSSREF.into() }
     }
 
     /// Reaches private addresses too. For tests with a server on this machine.
     pub fn unguarded() -> Self {
         let client = Self::builder().build().expect("the HTTP client starts");
-        Fetcher { client, private: true }
+        Fetcher { client, private: true, crossref: crate::crossref::CROSSREF.into() }
+    }
+
+    /// Crossref somewhere else, such as a server in a test.
+    pub fn with_crossref(mut self, base: &str) -> Self {
+        self.crossref = base.into();
+        self
     }
 
     fn builder() -> reqwest::ClientBuilder {

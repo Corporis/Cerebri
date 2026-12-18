@@ -28,14 +28,22 @@ async fn start(folder: &Path) -> Service {
 
 /// With Zotero's local API somewhere else.
 async fn start_with(folder: &Path, zotero: Option<url::Url>) -> Service {
-    let library = Library::open(
-        &folder.join("files"),
-        &folder.join("data"),
-        cerebri_ocr::system(),
-        Fetcher::unguarded(),
-    )
-    .await
-    .unwrap();
+    start_with_crossref(folder, zotero, None).await
+}
+
+/// And Crossref.
+async fn start_with_crossref(
+    folder: &Path,
+    zotero: Option<url::Url>,
+    crossref: Option<&str>,
+) -> Service {
+    // Tests never reach the real Crossref.
+    let fetcher =
+        Fetcher::unguarded().with_crossref(crossref.unwrap_or("http://127.0.0.1:9/works/"));
+    let library =
+        Library::open(&folder.join("files"), &folder.join("data"), cerebri_ocr::system(), fetcher)
+            .await
+            .unwrap();
     let library = Arc::new(library);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -716,6 +724,47 @@ async fn only_the_signed_in_page_asks_where_a_paste_came_from() {
     let answer = body(service.http.get(&url).header("cookie", &cookie).send().await.unwrap()).await;
     // What it holds depends on this Mac's pasteboard; its shape does not.
     assert!(answer.as_object().unwrap().contains_key("source"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_doi_alone_gets_its_title_from_crossref() {
+    use axum::extract::Path as Doi;
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = asked.clone();
+    let crossref = axum::Router::new().route(
+        "/works/{*doi}",
+        axum::routing::get(async move |Doi(doi): Doi<String>| {
+            seen.lock().unwrap().push(doi.clone());
+            axum::Json(json!({ "message": { "DOI": doi, "title": ["Antifouling polymers"],
+                "author": [{ "given": "Ana", "family": "Lee" }],
+                "issued": { "date-parts": [[2020, 3]] } } }))
+        }),
+    );
+    let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/works/", site.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(site, crossref).await.unwrap() });
+    let folder = TempDir::new().unwrap();
+    let service = start_with_crossref(folder.path(), None, Some(&base)).await;
+    let token = service.token(&[Scope::ItemsWrite, Scope::ItemsRead]).await;
+
+    let shot = |key: &str| {
+        let mut item = capture(key, EVENING);
+        item["source"]["url"] = json!("https://doi.org/10.1021/acs.chemrev.0c00001");
+        item["source"]["observed_by"] = json!({ "url": "app_script" });
+        item
+    };
+    let first = body(service.send(&token, &shot("first-shot"), Some(MIXED)).await).await;
+    service.finish_jobs().await;
+    service.send(&token, &shot("second-shot"), Some(MIXED)).await;
+    service.finish_jobs().await;
+
+    let id = first["id"].as_str().unwrap();
+    let work = &body(service.get(&token, &format!("/items/{id}")).await).await["untrusted"]["provenance"]
+        ["work"];
+    assert_eq!((&work["title"], &work["year"]), (&json!("Antifouling polymers"), &json!(2020)));
+    assert_eq!(work["authors"], json!(["Lee, Ana"]));
+    // Asked once: the second capture found the work complete.
+    assert_eq!(*asked.lock().unwrap(), ["10.1021/acs.chemrev.0c00001"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

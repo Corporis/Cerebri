@@ -60,7 +60,10 @@ is a hint, not an address.
 
 1. **Address.** The page's own metadata first: `citation_doi`,
    `citation_arxiv_id`, Dublin Core and Highwire tags, then a DOI or arXiv id in
-   the address itself. Only if none, Crossref by title. A saved link is read once,
+   the address itself. A work that has a DOI and no title gets title, authors and
+   year from Crossref's public API, once, by a `details` stage; Crossref sees the
+   DOI and nothing else. Searching Crossref by title would be a guess and belongs
+   to step 4. A saved link is read once,
    by its `page` stage. A capture with an address gets a `source` stage, which
    uses the address alone if it names a work, else fetches the page once, through
    the same public-only fetcher and without keeping it. A page that cannot be

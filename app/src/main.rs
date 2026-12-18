@@ -97,7 +97,8 @@ fn tray(app: &AppHandle) -> Outcome<()> {
     let line = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&open, &files, &line()?, &at_login, &line()?, &quit])?;
     TrayIconBuilder::new()
-        .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+        // One colour, tinted by the menu bar, as the other Corporis apps are.
+        .icon_templated(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
         .tooltip("Cerebri")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id.as_ref() {

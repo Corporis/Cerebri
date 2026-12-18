@@ -27,7 +27,7 @@ asks the service, which runs on the same Mac, what the pasteboard says
 (`/app/pasteboard-source`): that type, else Chromium's source address. A source
 that would not pass the checks below is left out, and the paste still happens.
 
-All of it is sent only once the user turned it on in the client.
+Clients record it unless the user turned it off (Oculi: on by default, as the owner decided on 2026-12-18).
 
 ## What is kept
 

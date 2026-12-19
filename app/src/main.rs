@@ -5,13 +5,16 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;
 
-use cerebri_server::{App as ServiceApp, Options, PORT, Service, default_data, default_library};
+use cerebri_server::{
+    App as ServiceApp, Options, PORT, Service, default_data, default_library, hepatis,
+};
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewWindowBuilder};
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::DialogExt;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -141,6 +144,33 @@ async fn watch_for_questions(app: AppHandle) {
     }
 }
 
+/// Installs `cerebri keep` as a hook of Hepatis (spec/provenance.md). The user
+/// chooses where in the system's own save panel, which opens on Hepatis's
+/// folder: a sandboxed app may write only what the user chose there. `false`
+/// if they changed their mind.
+#[tauri::command]
+async fn connect_hepatis(app: AppHandle) -> Result<bool, String> {
+    let script = hepatis::hook_script(&app.state::<ServiceApp>());
+    let folder = hepatis::hooks_folder().ok_or("no home folder")?;
+    if !folder.is_dir() {
+        return Err("Open Hepatis once first: macOS makes its folder for hooks then.".into());
+    }
+    let mut panel = app
+        .dialog()
+        .file()
+        .set_title("Connect Hepatis")
+        .set_directory(&folder)
+        .set_file_name("cerebri")
+        .set_can_create_directories(false);
+    if let Some(window) = app.get_webview_window("main") {
+        panel = panel.set_parent(&window);
+    }
+    let Some(chosen) = panel.blocking_save_file() else { return Ok(false) };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    hepatis::write_hook(&path, &script).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(true)
+}
+
 fn complain(why: &str) {
     let script = "on run a\ndisplay alert \"Cerebri could not start\" message (item 1 of a) as critical\nend run";
     Command::new("/usr/bin/osascript").args(["-e", script, why]).status().ok();
@@ -166,6 +196,8 @@ fn main() {
     let login = tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN]));
     let app = tauri::Builder::default()
         .plugin(login)
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![connect_hepatis])
         .setup(|app| {
             if let Err(why) = setup(app.handle()) {
                 complain(&why.to_string());

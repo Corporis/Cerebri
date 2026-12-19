@@ -4,6 +4,7 @@ mod agents;
 mod api;
 mod app;
 pub mod client;
+pub mod hepatis;
 pub mod mcp;
 mod pasteboard;
 mod reply;

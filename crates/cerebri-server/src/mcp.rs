@@ -152,7 +152,7 @@ fn take<const N: usize>(arguments: &mut Value, names: [&str; N]) -> Result<[Stri
         let plain = |c: char| c.is_ascii_alphanumeric() || "_-".contains(c);
         if found.is_empty() || !found.chars().all(plain) {
             let message = format!("{name} is missing or wrong");
-            return Err(Refusal { code: "invalid_request".into(), message });
+            return Err(Refusal::new("invalid_request", message));
         }
         *slot = found;
     }
@@ -164,7 +164,7 @@ fn as_text(value: &Value) -> Value {
 }
 
 async fn image(service: &Service, request: reqwest::RequestBuilder) -> Result<Value, Refusal> {
-    let broken = |e: reqwest::Error| Refusal { code: "unknown".into(), message: e.to_string() };
+    let broken = |e: reqwest::Error| Refusal::new("unknown", e.to_string());
     let response = service.send(request).await?;
     let bytes = response.bytes().await.map_err(broken)?;
     // Scaled down and without metadata: agents refuse large images.
@@ -172,7 +172,7 @@ async fn image(service: &Service, request: reqwest::RequestBuilder) -> Result<Va
         let source = std::io::Cursor::new(&bytes);
         cerebri_core::picture::decode(source).and_then(|p| cerebri_core::picture::for_model(&p))
     });
-    let small = small.map_err(|e| Refusal { code: "unknown".into(), message: e.to_string() })?;
+    let small = small.map_err(|e| Refusal::new("unknown", e.to_string()))?;
     Ok(json!([{ "type": "image", "mimeType": "image/jpeg", "data": STANDARD.encode(small) }]))
 }
 
@@ -240,7 +240,7 @@ async fn call(service: &Service, name: &str, mut a: Value) -> Result<Value, Refu
         }
         _ => {
             let message = format!("There is no tool {name}.");
-            return Err(Refusal { code: "not_found".into(), message });
+            return Err(Refusal::new("not_found", message));
         }
     };
     Ok(as_text(&value))

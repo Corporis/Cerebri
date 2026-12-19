@@ -12,6 +12,7 @@ tauri-build = "2"
 cerebri-server.workspace = true
 tauri = { version = "2", features = ["image-png", "tray-icon"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-dialog = "2"
 tokio.workspace = true
 
 [lints]

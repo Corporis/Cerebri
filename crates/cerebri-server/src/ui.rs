@@ -57,6 +57,7 @@ pub fn routes(app: App) -> Router<App> {
         .route("/tokens", get(tokens).post(create_token))
         .route("/tokens/{id}", delete(revoke_token))
         .route("/rebuild-index", post(rebuild))
+        .route("/hepatis", get(crate::hepatis::hook))
         .merge(agents::routes())
         .merge(zotero::routes())
         .route_layer(middleware::from_fn_with_state(app, signed_in))

@@ -24,15 +24,21 @@ const FIELDS: [&str; 9] = [
 pub fn source_from(corporis: Option<&[u8]>, chromium: Option<&str>) -> Option<Value> {
     if let Some(bytes) = corporis {
         let Ok(Value::Object(all)) = serde_json::from_slice::<Value>(bytes) else { return None };
-        let kept: Map<String, Value> = all
-            .into_iter()
-            .filter(|(key, value)| FIELDS.contains(&key.as_str()) && !value.is_null())
-            .collect();
-        return (!kept.is_empty() && fits(&kept)).then_some(Value::Object(kept));
+        return from_record(all);
     }
     let url = chromium?.trim();
     let web = url.starts_with("https://") || url.starts_with("http://");
     web.then(|| json!({ "url": url, "observed_by": { "url": "pasteboard" } }))
+}
+
+/// The fields of a `dev.corporis.source` record that another client may pass
+/// on, if saving would take them. Hepatis's kept copies bring one too.
+pub fn from_record(all: Map<String, Value>) -> Option<Value> {
+    let kept: Map<String, Value> = all
+        .into_iter()
+        .filter(|(key, value)| FIELDS.contains(&key.as_str()) && !value.is_null())
+        .collect();
+    (!kept.is_empty() && fits(&kept)).then_some(Value::Object(kept))
 }
 
 /// Whether saving would take it. Any app can write the type, and one bad

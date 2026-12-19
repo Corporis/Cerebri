@@ -580,6 +580,14 @@ status = "partial"
 note = "P1, R1. The service reads the pasteboard when the page is pasted into: dev.corporis.source, else Chromium's address. Safari's comes through Hepatis. Not yet tried by hand."
 
 [[feature]]
+id = "PROV-HEPATIS-001"
+title = "Keeping a copy in Hepatis saves it here, with its source, through the hook cerebri keep"
+approach = "new"
+phase = "H"
+status = "partial"
+note = "P1, R1. Hepatis runs every hook in its Application Scripts folder (Hepatis spec/hooks.md); cerebri keep maps the payload to NewItem, client hepatis, intent as Hepatis says, idempotency key from Hepatis, retry when Cerebri is not running. Tested against the service (src/tests/hepatis.rs). Settings installs the hook through the save panel of the app; the panel and a real keep from Hepatis are not yet tried by hand."
+
+[[feature]]
 id = "PROV-INFER-001"
 title = "Suggest sources for items without one: the user's library first, then public databases"
 approach = "defer"

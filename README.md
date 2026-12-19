@@ -62,7 +62,8 @@ archive; and every item remembers where it came from.
   once and every capture is saved here by itself, with the page or PDF it came
   from. While Cerebri is closed, captures wait in Oculi.
 - **[Hepatis](https://github.com/Corporis/Hepatis)** keeps your clipboard. Paste
-  into Cerebri and the copy brings where it came from.
+  into Cerebri and the copy brings where it came from. Connect it once in
+  Settings and a copy you keep, with ⌘C twice or ⇧⌘C, is saved here by itself.
 - **Zotero.** Turn it on in Settings and your highlights come in with their PDF
   and page, through Zotero's own local API.
 - Anything else can save here through the [public API](spec/api-v1.yaml).
@@ -95,6 +96,8 @@ Files go to `~/Pictures/Cerebri`, the database to
 
 To connect Oculi: in Cerebri's **Settings**, create a token and press **Copy
 Connection**, then choose **Cerebri › Connect from Clipboard** in Oculi's menu.
+To connect Hepatis: in Cerebri's **Settings**, press **Connect Hepatis** and save
+the script where the panel suggests, in Hepatis's folder for hooks.
 For SingleFile, upload to `http://127.0.0.1:4690/api/v1/pages/singlefile` with a
 token from Settings (fields `file` and `url`), or drop its file onto the window.
 

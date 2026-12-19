@@ -12,6 +12,8 @@ use tempfile::TempDir;
 
 use crate::app::App;
 
+mod hepatis;
+
 const MIXED: &[u8] = include_bytes!("../../cerebri-ocr/tests/mixed.png");
 
 struct Service {

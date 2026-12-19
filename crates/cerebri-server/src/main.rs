@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use cerebri_core::Library;
 use cerebri_server::client::{self, OWN};
+use cerebri_server::hepatis::{self, Outcome};
 use cerebri_server::{Options, PORT, Service, default_data, default_library, link_file, mcp};
 use clap::{Parser, Subcommand};
 use reqwest::Method;
@@ -36,6 +37,8 @@ enum Command {
         #[arg(required = true)]
         what: Vec<String>,
     },
+    /// Save what you kept in Hepatis, given on standard input. Hepatis runs it
+    Keep,
     /// Search, with the same language as the search field
     Search {
         query: String,
@@ -69,7 +72,39 @@ enum Command {
     RebuildIndex,
 }
 
-async fn run(cli: Cli) -> Result<(), String> {
+/// Hepatis tries a hook again later when it prints `retry` last and fails.
+/// 75 is `EX_TEMPFAIL`.
+const TRY_LATER: u8 = 75;
+
+/// Hepatis shows the last line of standard error when a hook fails.
+async fn keep(service: Result<client::Service, String>) -> ExitCode {
+    let mut input = String::new();
+    if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input) {
+        eprintln!("cerebri: {e}");
+        return ExitCode::FAILURE;
+    }
+    let outcome = match service {
+        Ok(service) => hepatis::keep(&service, &input).await,
+        // No token yet: Cerebri has never run. It will.
+        Err(why) => Outcome::Retry(why),
+    };
+    match outcome {
+        Outcome::Saved(ids) => ids.iter().for_each(|id| println!("{id}")),
+        Outcome::Ignored => {}
+        Outcome::Retry(why) => {
+            eprintln!("cerebri: {why}");
+            println!("retry");
+            return ExitCode::from(TRY_LATER);
+        }
+        Outcome::Failed(why) => {
+            eprintln!("cerebri: {why}");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+async fn run(cli: Cli) -> Result<ExitCode, String> {
     let no_home = || "no home folder".to_owned();
     let data = cli.data.or_else(default_data).ok_or_else(no_home)?;
     let library = cli.library.or_else(default_library).ok_or_else(no_home)?;
@@ -78,7 +113,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     let text = |e: cerebri_core::Error| e.to_string();
     let absolute = |p: PathBuf| std::path::absolute(p).map_err(|e| e.to_string());
     let show = |value: serde_json::Value| println!("{value:#}");
-    match cli.command.unwrap_or(Command::Serve) {
+    let done = match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => {
             let command_line = std::env::current_exe().map_err(|e| e.to_string())?;
             let service = Service::start(Options { library, data, port, command_line }).await?;
@@ -102,6 +137,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Keep => return Ok(keep(service(OWN)).await),
         Command::Search { query, limit, json } => {
             let found = service(OWN)?.search(&query, limit).await?;
             if json {
@@ -153,7 +189,8 @@ async fn run(cli: Cli) -> Result<(), String> {
             println!("{} items", library.rebuild_index().await.map_err(text)?);
             Ok(())
         }
-    }
+    };
+    done.map(|()| ExitCode::SUCCESS)
 }
 
 #[tokio::main]
@@ -163,7 +200,7 @@ async fn main() -> ExitCode {
         .with_max_level(tracing::Level::WARN)
         .init();
     match run(Cli::parse()).await {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("cerebri: {error}");
             ExitCode::FAILURE

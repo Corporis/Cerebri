@@ -25,6 +25,14 @@ pub struct Service {
 pub struct Refusal {
     pub code: String,
     pub message: String,
+    /// Worth trying again later: the service is not running, or says so.
+    pub retry: bool,
+}
+
+impl Refusal {
+    pub fn new(code: &str, message: impl Into<String>) -> Self {
+        Refusal { code: code.into(), message: message.into(), retry: false }
+    }
 }
 
 impl From<Refusal> for String {
@@ -57,8 +65,11 @@ impl Service {
 
     pub async fn send(&self, request: RequestBuilder) -> Result<Response, Refusal> {
         let offline = |_| Refusal {
-            code: "offline".into(),
-            message: "Cerebri is not running. Open the app, or start it with: cerebri".into(),
+            retry: true,
+            ..Refusal::new(
+                "offline",
+                "Cerebri is not running. Open the app, or start it with: cerebri",
+            )
         };
         let response = request.send().await.map_err(offline)?;
         if response.status().is_success() {
@@ -67,8 +78,11 @@ impl Service {
         let status = response.status();
         let error = response.json::<Value>().await.unwrap_or_default()["error"].take();
         Err(Refusal {
-            code: error["code"].as_str().unwrap_or("unknown").into(),
-            message: error["message"].as_str().map_or(status.to_string(), str::to_owned),
+            retry: status.is_server_error() || error["retry"].as_bool() == Some(true),
+            ..Refusal::new(
+                error["code"].as_str().unwrap_or("unknown"),
+                error["message"].as_str().map_or(status.to_string(), str::to_owned),
+            )
         })
     }
 
@@ -77,10 +91,7 @@ impl Service {
         if response.status() == 204 {
             return Ok(json!({ "done": true }));
         }
-        response
-            .json()
-            .await
-            .map_err(|e| Refusal { code: "unknown".into(), message: e.to_string() })
+        response.json().await.map_err(|e| Refusal::new("unknown", e.to_string()))
     }
 
     /// A file, an address, or a text.

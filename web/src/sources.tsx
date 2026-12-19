@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLink } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import { Copy, ExternalLink } from "lucide-react";
 
-import { call, get, localDay, type Source, type ZoteroSettings, type ZoteroSync } from "./api";
-import { Button, dayName, Group, Setting, Switch, useNotice } from "./parts";
+import { call, get, type HepatisHook, localDay, type Source, type ZoteroSettings, type ZoteroSync } from "./api";
+import { Button, dayName, Group, IconButton, Setting, Switch, useNotice } from "./parts";
 
 /** A page's host, or a file's name. */
 function place(source: Source): string | null {
@@ -85,6 +86,64 @@ export function ZoteroSection() {
           {sync.isPending ? "Syncing…" : "Sync Now"}
         </Button>
       </Setting>
+    </Group>
+  );
+}
+
+/** Where Hepatis's hook stands, for people. */
+function hookState(hook?: HepatisHook): string | undefined {
+  if (!hook) return undefined;
+  if (!hook.hepatis_found) return "Hepatis has not run on this Mac yet. Open it once first.";
+  if (hook.installed === null) return undefined;
+  return hook.installed ? "Installed. Kept copies come here." : "Not installed";
+}
+
+export function HepatisSection() {
+  const client = useQueryClient();
+  const notice = useNotice();
+  const hook = useQuery({ queryKey: ["hepatis"], queryFn: () => get<HepatisHook>("/hepatis") });
+  const mac = document.documentElement.dataset.shell === "mac";
+  const connect = useMutation({
+    mutationFn: () => invoke<boolean>("connect_hepatis"),
+    onSuccess: (done) => {
+      if (done) notice({ text: "Hepatis is connected. Keep a copy with ⌘C twice to try it." });
+      client.invalidateQueries({ queryKey: ["hepatis"] });
+    },
+    onError: (e: unknown) => notice({ text: e instanceof Error ? e.message : String(e), bad: true }),
+  });
+  const h = hook.data;
+  return (
+    <Group
+      title="Hepatis"
+      note={
+        mac
+          ? "What you keep in Hepatis, with ⌘C twice or ⇧⌘C, is saved here with where it was copied. Hepatis runs a small script that you put in its folder for hooks; Connect Hepatis asks where to save it."
+          : "What you keep in Hepatis, with ⌘C twice or ⇧⌘C, is saved here with where it was copied. Save the script as a file named cerebri in Hepatis's folder for hooks and make it executable (chmod 755). The Cerebri app does this for you."
+      }
+    >
+      <Setting name="Keep to Cerebri" detail={hookState(h)}>
+        {mac && (
+          <Button primary={!h?.installed} disabled={connect.isPending || !h?.hepatis_found} onClick={() => connect.mutate()}>
+            {h?.installed ? "Install Again" : "Connect Hepatis"}
+          </Button>
+        )}
+      </Setting>
+      {!mac && h && (
+        <>
+          <Setting name="Folder">
+            <code className="min-w-0 select-all break-all font-mono text-note">{h.folder}</code>
+          </Setting>
+          <div className="flex items-start gap-2 py-2.5">
+            <pre className="min-w-0 flex-1 select-all overflow-x-auto font-mono text-note">{h.script}</pre>
+            <IconButton
+              label="Copy the script"
+              onClick={() => navigator.clipboard.writeText(h.script).then(() => notice({ text: "Script copied" }), (e: Error) => notice({ text: e.message, bad: true }))}
+            >
+              <Copy size={14} />
+            </IconButton>
+          </div>
+        </>
+      )}
     </Group>
   );
 }

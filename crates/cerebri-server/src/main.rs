@@ -37,8 +37,8 @@ enum Command {
         #[arg(required = true)]
         what: Vec<String>,
     },
-    /// Save what you kept in Hepatis, given on standard input. Hepatis runs it
-    Keep,
+    /// Import one post-copy hook payload from standard input
+    PostCopy,
     /// Search, with the same language as the search field
     Search {
         query: String,
@@ -77,14 +77,14 @@ enum Command {
 const TRY_LATER: u8 = 75;
 
 /// Hepatis shows the last line of standard error when a hook fails.
-async fn keep(service: Result<client::Service, String>) -> ExitCode {
+async fn post_copy(service: Result<client::Service, String>) -> ExitCode {
     let mut input = String::new();
     if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input) {
         eprintln!("cerebri: {e}");
         return ExitCode::FAILURE;
     }
     let outcome = match service {
-        Ok(service) => hepatis::keep(&service, &input).await,
+        Ok(service) => hepatis::post_copy(&service, &input).await,
         // No token yet: Cerebri has never run. It will.
         Err(why) => Outcome::Retry(why),
     };
@@ -137,7 +137,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             Ok(())
         }
-        Command::Keep => return Ok(keep(service(OWN)).await),
+        Command::PostCopy => return Ok(post_copy(service(OWN)).await),
         Command::Search { query, limit, json } => {
             let found = service(OWN)?.search(&query, limit).await?;
             if json {

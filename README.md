@@ -58,12 +58,10 @@ archive; and every item remembers where it came from.
 
 ## The Corporis family
 
-- **[Oculi](https://github.com/Corporis/Oculi)** takes the screenshots. Connect it
-  once and every capture is saved here by itself, with the page or PDF it came
-  from. While Cerebri is closed, captures wait in Oculi.
-- **[Hepatis](https://github.com/Corporis/Hepatis)** keeps your clipboard. Paste
-  into Cerebri and the copy brings where it came from. Connect it once in
-  Settings and a copy you keep, with ⌘C twice or ⇧⌘C, is saved here by itself.
+- **[Hepatis](https://github.com/Corporis/Hepatis)** records clipboard history.
+  Press **⇧⌘C** to run the post-copy hook on the current copy.
+- **[Oculi](https://github.com/Corporis/Oculi)** copies a screenshot with Return.
+  Press **⇧⌘C** afterwards to send that screenshot to the library.
 - **Zotero.** Turn it on in Settings and your highlights come in with their PDF
   and page, through Zotero's own local API.
 - Anything else can save here through the [public API](spec/api-v1.yaml).
@@ -90,14 +88,20 @@ git clone https://github.com/Corporis/Cerebri.git && cd Cerebri
 scripts/bundle.sh && open build/Cerebri.app
 ```
 
+GPUI owns the main and Settings windows. Wry embeds the React interface in each.
 Closing the window leaves Cerebri in the menu bar, so captures still arrive.
+Click the icon to bring the library forward. Right-click for Settings and other commands.
 Files go to `~/Pictures/Cerebri`, the database to
 `~/Library/Application Support/Cerebri`.
 
-To connect Oculi: in Cerebri's **Settings**, create a token and press **Copy
-Connection**, then choose **Cerebri › Connect from Clipboard** in Oculi's menu.
-To connect Hepatis: in Cerebri's **Settings**, press **Connect Hepatis** and save
-the script where the panel suggests, in Hepatis's folder for hooks.
+On first launch, Cerebri installs `post-copy.cerebri` in the Hepatis scripts
+folder. Ordinary copies stay in history. Remove the script from Hepatis ›
+Settings › Hooks › Open Folder to disable this integration.
+
+After a regular copy, choose **File → Import from Clipboard** or right-click
+Cerebri’s menu bar icon and choose the same action. It imports only the first
+item currently on the system clipboard and works without Hepatis.
+
 For SingleFile, upload to `http://127.0.0.1:4690/api/v1/pages/singlefile` with a
 token from Settings (fields `file` and `url`), or drop its file onto the window.
 

@@ -1,13 +1,7 @@
-//! Hepatis, the clipboard history. Keeping a copy there runs the hooks the user
-//! installed (Hepatis's spec/hooks.md). `cerebri keep` is Cerebri's hook: it
-//! saves the kept copy through the public API, as any client does. Settings
-//! installs it (spec/provenance.md, PROV-HEPATIS-001).
-
+//! Receive post-copy JSON on stdin. Only the desktop app installs the script.
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use axum::Json;
-use axum::extract::State;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::Method;
@@ -17,27 +11,22 @@ use serde_json::{Map, Value, json};
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
-use crate::app::App;
 use crate::client::{Refusal, Service};
-use crate::{PORT, default_data, pasteboard};
+use crate::pasteboard;
 
 /// Who sends a kept copy here: the user kept it in Hepatis. Whoever recorded
 /// its source first is told by `observed_by`, as with a paste.
 pub const CLIENT: &str = "hepatis";
-/// Where Hepatis looks for hooks, in the home folder. macOS gives this folder
-/// to the sandboxed Hepatis, which can run what is there but not write there.
-const HOOKS: &str = "Library/Application Scripts/dev.corporis.hepatis";
-/// Hepatis waits 30 s for a hook. Giving up first leaves time to say `retry`.
 const PATIENCE: Duration = Duration::from_secs(25);
 /// `NewItem.idempotency_key` has at most this many characters.
 const LONGEST_KEY: usize = 200;
 
 /// What Hepatis writes on standard input. Fields it may add are ignored.
 #[derive(Deserialize)]
-struct Kept {
+struct HookEvent {
     intent: Option<String>,
     key: String,
-    kept_at: Option<String>,
+    triggered_at: Option<String>,
     item: Copied,
 }
 
@@ -78,20 +67,24 @@ struct Upload {
 }
 
 /// Saves what Hepatis kept, given as its JSON.
-pub async fn keep(service: &Service, input: &str) -> Outcome {
+pub async fn post_copy(service: &Service, input: &str) -> Outcome {
     let value: Value = match serde_json::from_str(input) {
         Ok(value) => value,
         Err(e) => return Outcome::Failed(format!("Hepatis sent something that is not JSON: {e}")),
     };
     // Any version: what is added later is ignored. Other events are not ours.
-    if value["event"] != "keep" {
+    if value["event"] != "post-copy" {
         return Outcome::Ignored;
     }
-    let kept: Kept = match serde_json::from_value(value) {
+    let kept: HookEvent = match serde_json::from_value(value) {
         Ok(kept) => kept,
         Err(e) => return Outcome::Failed(format!("Cerebri cannot read this kept copy: {e}")),
     };
-    let uploads = match uploads(&kept) {
+    save(service, &kept).await
+}
+
+async fn save(service: &Service, kept: &HookEvent) -> Outcome {
+    let uploads = match uploads(kept) {
         Ok(uploads) => uploads,
         Err(why) => return Outcome::Failed(why),
     };
@@ -122,7 +115,7 @@ async fn send(service: &Service, upload: Upload) -> Result<String, Refusal> {
 }
 
 /// What to send for a kept copy: one item, or one for each file.
-fn uploads(kept: &Kept) -> Result<Vec<Upload>, String> {
+fn uploads(kept: &HookEvent) -> Result<Vec<Upload>, String> {
     let copy = &kept.item;
     let source = source(kept);
     let item = |kind: &str, key: &str, source: &Map<String, Value>| json!({ "schema_version": 1, "kind": kind, "source": source, "idempotency_key": key });
@@ -133,13 +126,13 @@ fn uploads(kept: &Kept) -> Result<Vec<Upload>, String> {
             let bytes = BASE64
                 .decode(picture.base64.trim())
                 .map_err(|e| format!("The kept image cannot be read: {e}"))?;
-            let name = format!("Kept.{}", extension(picture.uti.as_deref()));
+            let name = format!("HookEvent.{}", extension(picture.uti.as_deref()));
             Ok(vec![Upload { item: item("image", &kept.key, &source), file: Some((bytes, name)) }])
         }
         "link" => {
             let url = copy.text.as_deref().map(str::trim).unwrap_or_default();
             Ok(vec![Upload {
-                item: item("link", &kept.key, &link_source(source, url)),
+                item: item("link", &kept.key, &pasteboard::link_source(source, url)),
                 file: None,
             }])
         }
@@ -155,7 +148,7 @@ fn uploads(kept: &Kept) -> Result<Vec<Upload>, String> {
 }
 
 /// Each file is an item of its own. Folders are left out.
-fn files(kept: &Kept, item: impl Fn(&str, &str) -> Value) -> Result<Vec<Upload>, String> {
+fn files(kept: &HookEvent, item: impl Fn(&str, &str) -> Value) -> Result<Vec<Upload>, String> {
     let named = kept.item.files.as_deref().unwrap_or_default();
     let paths: Vec<&PathBuf> = named.iter().filter(|p| !p.is_dir()).collect();
     if paths.is_empty() {
@@ -202,7 +195,7 @@ fn extension(uti: Option<&str>) -> &'static str {
 /// The source the copy carried, as a paste would pass it on, with what
 /// Hepatis knows itself: when it was copied, the app in front, and whether the
 /// user chose to keep it.
-fn source(kept: &Kept) -> Map<String, Value> {
+fn source(kept: &HookEvent) -> Map<String, Value> {
     let copy = &kept.item;
     let carried = match copy.source.clone() {
         Some(Value::Object(record)) => pasteboard::from_record(record),
@@ -214,7 +207,7 @@ fn source(kept: &Kept) -> Map<String, Value> {
     };
     let at = [source.get("captured_at").and_then(Value::as_str), copy.last_copied_at.as_deref()]
         .into_iter()
-        .chain([kept.kept_at.as_deref()])
+        .chain([kept.triggered_at.as_deref()])
         .flatten()
         .find_map(local_time)
         .unwrap_or_else(|| here(OffsetDateTime::now_utc()));
@@ -232,18 +225,6 @@ fn source(kept: &Kept) -> Map<String, Value> {
     source
 }
 
-/// A link's address is the copy itself; where it was copied is not it.
-fn link_source(mut source: Map<String, Value>, url: &str) -> Map<String, Value> {
-    source.insert("url".into(), json!(url));
-    if let Some(Value::Object(seen)) = source.get_mut("observed_by") {
-        seen.remove("url");
-        if seen.is_empty() {
-            source.remove("observed_by");
-        }
-    }
-    source
-}
-
 /// With the offset of this place, which decides the day folder. Hepatis
 /// writes UTC.
 fn local_time(text: &str) -> Option<String> {
@@ -255,85 +236,59 @@ fn here(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
 }
 
-/* --- The hook ------------------------------------------------------------ */
-
-/// The folder Hepatis runs hooks from.
-pub fn hooks_folder() -> Option<PathBuf> {
-    Some(std::env::home_dir()?.join(HOOKS))
-}
-
-/// The hook: it hands the kept copy to this program, for this service.
-pub fn hook_script(app: &App) -> String {
-    let mut line = format!("exec {} keep", quoted(&app.command_line));
-    if default_data().as_deref() != Some(app.library.data()) {
-        line += &format!(" --data {}", quoted(app.library.data()));
-    }
-    if app.port() != PORT {
-        line += &format!(" --port {}", app.port());
-    }
-    format!("#!/bin/sh\n# Saves what you keep in Hepatis to Cerebri.\n{line}\n")
-}
-
-/// For the shell, in single quotes.
-fn quoted(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
-}
-
-/// Writes the hook where the user chose, and lets it run.
-pub fn write_hook(path: &Path, script: &str) -> std::io::Result<()> {
-    std::fs::write(path, script)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
-    }
-    Ok(())
-}
-
-/// Whether Hepatis would run this very hook. `None` if its folder cannot be
-/// read, as from a sandbox.
-pub(crate) fn installed(folder: &Path, script: &str) -> Option<bool> {
-    let entries = std::fs::read_dir(folder).ok()?;
-    Some(entries.flatten().any(|entry| {
-        let runs = entry.metadata().is_ok_and(|m| m.is_file() && runs(&m));
-        let visible = !entry.file_name().to_string_lossy().starts_with('.');
-        let same =
-            || std::fs::read_to_string(entry.path()).is_ok_and(|t| t.trim() == script.trim());
-        runs && visible && same()
-    }))
-}
-
-#[cfg(unix)]
-fn runs(metadata: &std::fs::Metadata) -> bool {
+/// Install once per library. A removed or edited hook is a user choice.
+pub fn install_hook(home: &Path, data: &Path, cli: &Path, port: u16) -> std::io::Result<()> {
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
-    metadata.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn runs(_: &std::fs::Metadata) -> bool {
-    false
-}
-
-/// For Settings: the hook, where it goes, and whether it is there.
-pub async fn hook(State(app): State<App>) -> Json<Value> {
-    let script = hook_script(&app);
-    let folder = hooks_folder();
-    let found = folder.as_deref().filter(|f| f.is_dir());
-    Json(json!({
-        "folder": folder,
-        "script": script,
-        "hepatis_found": found.is_some(),
-        "installed": found.and_then(|f| installed(f, &script)),
-    }))
+    let marker = data.join("post-copy-installed");
+    if marker.try_exists()? {
+        return Ok(());
+    }
+    let folder = home.join("Library/Application Scripts/dev.corporis.hepatis");
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join("post-copy.cerebri");
+    let quote = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"));
+    match std::fs::File::create_new(&path) {
+        Ok(mut file) => {
+            writeln!(
+                file,
+                "#!/bin/sh\nexec {} post-copy --data {} --port {}",
+                quote(cli),
+                quote(data),
+                port
+            )?;
+            file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    std::fs::File::create_new(marker)?;
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn kept(item: Value) -> Kept {
-        let payload = json!({ "version": 1, "event": "keep", "intent": "explicit",
-            "kept_at": "2026-12-18T10:00:05Z", "key": "hepatis-0123456789", "item": item });
+    #[test]
+    fn hook_install_respects_edits_and_removal() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let home = dir.path();
+        let install = || install_hook(home, home, Path::new("/A b/cli"), 1234).unwrap();
+        install();
+        let hook = home.join("Library/Application Scripts/dev.corporis.hepatis/post-copy.cerebri");
+        assert!(std::fs::read_to_string(&hook).unwrap().contains("'/A b/cli' post-copy"));
+        std::fs::write(&hook, "custom").unwrap();
+        install();
+        assert_eq!(std::fs::read_to_string(&hook).unwrap(), "custom");
+        std::fs::remove_file(&hook).unwrap();
+        install();
+        assert!(!hook.exists());
+    }
+
+    fn kept(item: Value) -> HookEvent {
+        let payload = json!({ "version": 1, "event": "post-copy", "intent": "explicit",
+            "triggered_at": "2026-12-18T10:00:05Z", "key": "hepatis-0123456789", "item": item });
         serde_json::from_value(payload).unwrap()
     }
 
@@ -379,10 +334,5 @@ mod tests {
     fn keys_of_many_files_stay_short_enough() {
         assert_eq!(numbered("hepatis-1", 2), "hepatis-1#2");
         assert_eq!(numbered(&"k".repeat(200), 12).chars().count(), 200);
-    }
-
-    #[test]
-    fn the_hook_quotes_its_path() {
-        assert_eq!(quoted(Path::new("/A b/it's/cerebri")), r"'/A b/it'\''s/cerebri'");
     }
 }

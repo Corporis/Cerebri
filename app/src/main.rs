@@ -8,13 +8,29 @@ use std::time::Duration;
 use cerebri_server::{
     App as ServiceApp, Options, PORT, Service, default_data, default_library, hepatis,
 };
-use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::webview::{DownloadEvent, NewWindowResponse, WebviewWindowBuilder};
-use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_dialog::DialogExt;
+mod corporis_tray;
+mod corporis_window;
+mod workspace;
+
+use auto_launch::{AutoLaunchBuilder, MacOSLaunchMode};
+use gpui::{App, KeyBinding, Menu, MenuItem, OsAction, actions};
+use tray_icon::{
+    Icon, TrayIcon,
+    menu::{CheckMenuItem, Menu as TrayMenu, MenuEvent, MenuItem as Item, PredefinedMenuItem},
+};
+use workspace::Windows;
+
+#[derive(Clone, Copy)]
+enum Request {
+    Open,
+    ImportClipboard,
+    Settings,
+    Login,
+    Files,
+    Titlebar { settings: bool, zoom: bool },
+    Quit,
+}
+type Sender = async_channel::Sender<Request>;
 
 type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -37,188 +53,215 @@ fn options() -> Outcome<Options> {
     })
 }
 
-/// Web addresses go to the browser. Nothing else is ever opened.
-fn open_outside(url: &Url) {
-    if matches!(url.scheme(), "http" | "https") {
-        Command::new("/usr/bin/open").arg(url.as_str()).spawn().ok();
-    }
-}
-
-fn show(app: &AppHandle) -> Outcome<()> {
-    if let Some(window) = app.get_webview_window("main") {
-        window.show()?;
-        window.unminimize()?;
-        window.set_focus()?;
-        return Ok(());
-    }
-    let service = app.state::<ServiceApp>();
-    let port = service.port();
-    let link: Url = service.sign_in_link().parse()?;
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(link))
-        .title("Cerebri")
-        .inner_size(1180.0, 780.0)
-        .min_inner_size(760.0, 480.0)
-        // The page has its own handling for files dropped on it.
-        .disable_drag_drop_handler()
-        .initialization_script("document.documentElement.dataset.shell = 'mac'")
-        .on_navigation(move |url| {
-            let own = url.host_str() == Some("127.0.0.1") && url.port() == Some(port);
-            if !own {
-                open_outside(url);
-            }
-            own
-        })
-        .on_new_window(|url, _| {
-            open_outside(&url);
-            NewWindowResponse::Deny
-        })
-        .on_download(|_, event| {
-            if let DownloadEvent::Finished { path: Some(path), success: true, .. } = event {
-                Command::new("/usr/bin/open").arg("-R").arg(path).spawn().ok();
-            }
-            true
-        });
-    #[cfg(target_os = "macos")]
-    let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-    window.build()?;
-    Ok(())
-}
-
-fn tray(app: &AppHandle) -> Outcome<()> {
-    let login = app.autolaunch();
-    let open = MenuItem::with_id(app, "open", "Open Cerebri", true, None::<&str>)?;
-    let files = MenuItem::with_id(app, "files", "Show Files in Finder", true, None::<&str>)?;
-    let at_login = CheckMenuItem::with_id(
-        app,
-        "login",
-        "Open at Login",
-        true,
-        login.is_enabled().unwrap_or(false),
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Cerebri", true, None::<&str>)?;
-    let line = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&open, &files, &line()?, &at_login, &line()?, &quit])?;
-    TrayIconBuilder::new()
-        // One colour, tinted by the menu bar, as the other Corporis apps are.
-        .icon_templated(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
-        .tooltip("Cerebri")
-        .menu(&menu)
-        .on_menu_event(move |app, event| match event.id.as_ref() {
-            "open" => report(show(app)),
-            "files" => {
-                let service = app.state::<ServiceApp>();
-                Command::new("/usr/bin/open").arg(service.library.root()).spawn().ok();
-            }
-            "login" => {
-                let login = app.autolaunch();
-                let on = login.is_enabled().unwrap_or(false);
-                report(if on { login.disable() } else { login.enable() }.map_err(Into::into));
-                at_login.set_checked(login.is_enabled().unwrap_or(false)).ok();
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        })
-        .build(app)?;
-    Ok(())
-}
-
-fn report(outcome: Outcome<()>) {
-    if let Err(error) = outcome {
-        eprintln!("cerebri: {error}");
-    }
-}
-
-/// An agent's question runs out after ten minutes, so it must not wait in a
-/// hidden window.
-async fn watch_for_questions(app: AppHandle) {
-    let mut shown = 0;
-    loop {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let open = app.state::<ServiceApp>().library.open_approvals().await.unwrap_or_default();
-        if open.len() > shown {
-            let handle = app.clone();
-            app.run_on_main_thread(move || report(show(&handle))).ok();
-        }
-        shown = open.len();
-    }
-}
-
-/// Installs `cerebri keep` as a hook of Hepatis (spec/provenance.md). The user
-/// chooses where in the system's own save panel, which opens on Hepatis's
-/// folder: a sandboxed app may write only what the user chose there. `false`
-/// if they changed their mind.
-#[tauri::command]
-async fn connect_hepatis(app: AppHandle) -> Result<bool, String> {
-    let script = hepatis::hook_script(&app.state::<ServiceApp>());
-    let folder = hepatis::hooks_folder().ok_or("no home folder")?;
-    if !folder.is_dir() {
-        return Err("Open Hepatis once first: macOS makes its folder for hooks then.".into());
-    }
-    let mut panel = app
-        .dialog()
-        .file()
-        .set_title("Connect Hepatis")
-        .set_directory(&folder)
-        .set_file_name("cerebri")
-        .set_can_create_directories(false);
-    if let Some(window) = app.get_webview_window("main") {
-        panel = panel.set_parent(&window);
-    }
-    let Some(chosen) = panel.blocking_save_file() else { return Ok(false) };
-    let path = chosen.into_path().map_err(|e| e.to_string())?;
-    hepatis::write_hook(&path, &script).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(true)
-}
-
 fn complain(why: &str) {
     let script = "on run a\ndisplay alert \"Cerebri could not start\" message (item 1 of a) as critical\nend run";
     Command::new("/usr/bin/osascript").args(["-e", script, why]).status().ok();
 }
 
-fn setup(app: &AppHandle) -> Outcome<()> {
-    let service = tauri::async_runtime::block_on(Service::start(options()?))?;
-    app.manage(service.app.clone());
-    tauri::async_runtime::spawn(async move {
+struct Tray {
+    _icon: TrayIcon,
+    login: CheckMenuItem,
+}
+impl gpui::Global for Tray {}
+
+fn tray(sender: Sender, enabled: bool) -> Outcome<Tray> {
+    let login = CheckMenuItem::with_id("login", "Open at Login", true, enabled, None);
+    let menu = TrayMenu::with_items(&[
+        &Item::with_id("open", "Open Cerebri", true, None),
+        &Item::with_id("clipboard", "Import from Clipboard", true, None),
+        &Item::with_id("files", "Show Files in Finder", true, None),
+        &PredefinedMenuItem::separator(),
+        &Item::with_id("settings", "Settings…", true, None),
+        &login,
+        &PredefinedMenuItem::separator(),
+        &Item::with_id("quit", "Quit Cerebri", true, None),
+    ])?;
+    let primary = sender.clone();
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+        let request = match event.id.as_ref() {
+            "open" => Request::Open,
+            "clipboard" => Request::ImportClipboard,
+            "files" => Request::Files,
+            "settings" => Request::Settings,
+            "login" => Request::Login,
+            "quit" => Request::Quit,
+            _ => return,
+        };
+        let _ = sender.try_send(request);
+    })));
+    let image = image::load_from_memory(include_bytes!("../icons/tray.png"))?.into_rgba8();
+    let icon = Icon::from_rgba(image.to_vec(), image.width(), image.height())?;
+    let icon = corporis_tray::native_menu("Cerebri", menu, move || {
+        let _ = primary.try_send(Request::Open);
+    })
+    .with_icon_templated(icon)
+    .build()?;
+    Ok(Tray { _icon: icon, login })
+}
+
+actions!(
+    cerebri,
+    [ImportClipboard, Quit, Settings, Close, Cut, Copy, Paste, SelectAll, Undo, Redo]
+);
+fn menus(cx: &mut App, sender: Sender) {
+    let import = sender.clone();
+    cx.on_action(move |_: &ImportClipboard, _| {
+        let _ = import.try_send(Request::ImportClipboard);
+    });
+    cx.on_action(move |_: &Settings, _| {
+        let _ = sender.try_send(Request::Settings);
+    });
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Close, cx| {
+        if let Some(window) = cx.active_window() {
+            // The window dispatching the shortcut is still borrowed by GPUI.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+            });
+        }
+    });
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-,", Settings, None),
+        KeyBinding::new("cmd-w", Close, None),
+        KeyBinding::new("cmd-c", Copy, None),
+        KeyBinding::new("cmd-v", Paste, None),
+        KeyBinding::new("cmd-x", Cut, None),
+        KeyBinding::new("cmd-a", SelectAll, None),
+        KeyBinding::new("cmd-z", Undo, None),
+        KeyBinding::new("cmd-shift-z", Redo, None),
+    ]);
+    cx.set_menus(vec![
+        Menu::new("Cerebri").items([
+            MenuItem::action("Settings…", Settings),
+            MenuItem::separator(),
+            MenuItem::action("Quit Cerebri", Quit),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("Import from Clipboard", ImportClipboard),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", Close),
+        ]),
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        ]),
+    ]);
+}
+
+async fn watch_for_questions(app: ServiceApp, sender: Sender) {
+    let mut shown = 0;
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let open = app.library.open_approvals().await.unwrap_or_default();
+        if open.len() > shown && sender.send(Request::Open).await.is_err() {
+            break;
+        }
+        shown = open.len();
+    }
+}
+
+fn run() -> Outcome<()> {
+    let runtime = tokio::runtime::Runtime::new()?;
+    let service = runtime.block_on(Service::start(options()?))?;
+    let app = service.app.clone();
+    if let Some(home) = std::env::home_dir()
+        && let Err(error) =
+            hepatis::install_hook(&home, app.library.data(), &app.command_line, app.port())
+    {
+        eprintln!("Could not install post-copy hook: {error}");
+    }
+    let login = AutoLaunchBuilder::new()
+        .set_app_name("Cerebri")
+        .set_app_path(&std::env::current_exe()?.to_string_lossy())
+        .set_macos_launch_mode(MacOSLaunchMode::LaunchAgent)
+        .set_args(&[HIDDEN])
+        .build()?;
+    let (sender, receiver) = async_channel::unbounded();
+    runtime.spawn(watch_for_questions(app.clone(), sender.clone()));
+    runtime.spawn(async move {
         if let Err(why) = service.run(std::future::pending()).await {
             complain(&why);
         }
     });
-    tray(app)?;
-    if !std::env::args().any(|a| a == HIDDEN) {
-        show(app)?;
-    }
-    tauri::async_runtime::spawn(watch_for_questions(app.clone()));
+    let application = gpui_platform::application().with_quit_mode(gpui::QuitMode::Explicit);
+    let reopen = sender.clone();
+    application.on_reopen(move |_| {
+        let _ = reopen.try_send(Request::Open);
+    });
+    let tasks = runtime.handle().clone();
+    application.run(move |cx| {
+        match tray(sender.clone(), login.is_enabled().unwrap_or(false)) {
+            Ok(tray) => cx.set_global(tray),
+            Err(err) => {
+                complain(&err.to_string());
+                cx.quit();
+                return;
+            }
+        }
+        menus(cx, sender.clone());
+        if !std::env::args().any(|a| a == HIDDEN) {
+            let _ = sender.try_send(Request::Open);
+        }
+        let mut windows = Windows::default();
+        cx.spawn(async move |cx| {
+            while let Ok(request) = receiver.recv().await {
+                cx.update(|cx| match request {
+                    Request::Open | Request::Settings => {
+                        windows.show(matches!(request, Request::Settings), &app, sender.clone(), cx)
+                    }
+                    Request::Titlebar { settings, zoom } => windows.titlebar(settings, zoom, cx),
+                    Request::ImportClipboard => {
+                        let app = app.clone();
+                        tasks.spawn(async move {
+                            let message = match app.import_clipboard().await {
+                                Ok(()) => "Saved the first clipboard item.".to_owned(),
+                                Err(why) => why,
+                            };
+                            let _ = tokio::process::Command::new("/usr/bin/osascript")
+                                .args([
+                                    "-e",
+                                    r#"on run args
+display notification (item 1 of args) with title "Cerebri"
+end run"#,
+                                    "--",
+                                    &message,
+                                ])
+                                .status()
+                                .await;
+                        });
+                    }
+                    Request::Files => {
+                        let _ = Command::new("/usr/bin/open").arg(app.library.root()).spawn();
+                    }
+                    Request::Login => {
+                        let result = if login.is_enabled().unwrap_or(false) {
+                            login.disable()
+                        } else {
+                            login.enable()
+                        };
+                        if let Err(error) = result {
+                            eprintln!("cerebri: {error}");
+                        }
+                        cx.global::<Tray>().login.set_checked(login.is_enabled().unwrap_or(false));
+                    }
+                    Request::Quit => cx.quit(),
+                });
+            }
+        })
+        .detach();
+    });
     Ok(())
 }
 
 fn main() {
-    let login = tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN]));
-    let app = tauri::Builder::default()
-        .plugin(login)
-        .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![connect_hepatis])
-        .setup(|app| {
-            if let Err(why) = setup(app.handle()) {
-                complain(&why.to_string());
-                std::process::exit(1);
-            }
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                window.hide().ok();
-            }
-        })
-        .build(tauri::generate_context!())
-        .expect("the configuration is valid");
-    app.run(|app, event| {
-        #[cfg(target_os = "macos")]
-        if let RunEvent::Reopen { .. } = event {
-            report(show(app));
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
-    });
+    if let Err(error) = run() {
+        complain(&error.to_string());
+        std::process::exit(1);
+    }
 }

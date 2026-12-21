@@ -1,8 +1,4 @@
-//! Where the thing being pasted came from. The page sees only plain types; the
-//! service runs on the same Mac and reads the rest: `dev.corporis.source`,
-//! which Oculi writes and Hepatis keeps, else Chromium's source address
-//! (spec/provenance.md, PROV-PASTE-001). Nothing of the content itself.
-
+//! Source metadata for web pastes and first-item import for native menu actions.
 use cerebri_core::{Kind, NewSource, check_source};
 use serde_json::{Map, Value, json};
 
@@ -78,6 +74,151 @@ pub fn source() -> Option<Value> {
 #[cfg(not(target_os = "macos"))]
 pub fn source() -> Option<Value> {
     None
+}
+
+/// A link's address is the copy itself; where it was copied is not it.
+pub(crate) fn link_source(mut source: Map<String, Value>, url: &str) -> Map<String, Value> {
+    source.insert("url".into(), json!(url));
+    if let Some(Value::Object(seen)) = source.get_mut("observed_by") {
+        seen.remove("url");
+        if seen.is_empty() {
+            source.remove("observed_by");
+        }
+    }
+    source
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) mod native {
+    use super::*;
+    use crate::app::{App, MAX_UPLOAD, new_key};
+    use cerebri_core::{Intent, Library, NewItem, Shelf, Upload};
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+    use std::io::Read;
+
+    /// Read every representation (including provenance) from the same item.
+    /// Board-level dataForType can silently select a different item.
+    pub(crate) fn first(
+        board: &NSPasteboard,
+        library: &Library,
+    ) -> Result<(NewItem, Option<Upload>), String> {
+        let count = board.changeCount();
+        let item = board
+            .pasteboardItems()
+            .and_then(|items| items.firstObject())
+            .ok_or("The clipboard is empty or unavailable.")?;
+        let types = item.types().to_vec();
+        let has = |name: &str| types.iter().any(|t| **t == *NSString::from_str(name));
+        if ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"].into_iter().any(has)
+        {
+            return Err("The first clipboard item is marked private or temporary.".into());
+        }
+        let string =
+            |key: &str| item.stringForType(&NSString::from_str(key)).map(|s| s.to_string());
+        let data = |key: &str| item.dataForType(&NSString::from_str(key));
+        let record = data("dev.corporis.source").map(|d| d.to_vec());
+        let mut fields =
+            source_from(record.as_deref(), string("org.chromium.source-url").as_deref())
+                .and_then(|s| s.as_object().cloned())
+                .unwrap_or_default();
+        let mut text = None;
+        let mut file = None;
+        let kind = if has("public.file-url") {
+            let path = string("public.file-url")
+                .and_then(|s| url::Url::parse(&s).ok())
+                .and_then(|u| u.to_file_path().ok())
+                .filter(|p| p.is_file())
+                .ok_or("The first clipboard item is not a readable file.")?;
+            let mut input = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+            let mut upload = library.upload(MAX_UPLOAD).map_err(|e| e.to_string())?;
+            let mut buffer = vec![0; 64 * 1024];
+            loop {
+                let n = input.read(&mut buffer).map_err(|e| e.to_string())?;
+                if n == 0 {
+                    break;
+                }
+                upload.write(&buffer[..n]).map_err(|e| e.to_string())?;
+            }
+            file = Some(
+                upload
+                    .finish(path.file_name().map(|s| s.to_string_lossy().into_owned()))
+                    .map_err(|e| e.to_string())?,
+            );
+            cerebri_core::kind_of_name(&path)
+        } else if let Some((format, ext)) = [
+            ("public.png", "png"),
+            ("public.jpeg", "jpg"),
+            ("public.heic", "heic"),
+            ("public.tiff", "tiff"),
+            ("com.compuserve.gif", "gif"),
+            ("org.webmproject.webp", "webp"),
+            ("com.adobe.pdf", "pdf"),
+        ]
+        .into_iter()
+        .find(|(fmt, _)| has(fmt))
+        {
+            let bytes = data(format).ok_or("Could not read the first clipboard item.")?;
+            if bytes.len() as u64 > MAX_UPLOAD {
+                return Err("Clipboard item exceeds 100 MB.".into());
+            }
+            let mut upload = library.upload(MAX_UPLOAD).map_err(|e| e.to_string())?;
+            upload.write(&bytes.to_vec()).map_err(|e| e.to_string())?;
+            file =
+                Some(upload.finish(Some(format!("Clipboard.{ext}"))).map_err(|e| e.to_string())?);
+            if ext == "pdf" { "pdf" } else { "image" }
+        } else {
+            let value = string("public.url")
+                .or_else(|| string("public.utf8-plain-text"))
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("The first clipboard item has no supported content.")?;
+            let trimmed = value.trim();
+            if !trimmed.contains(char::is_whitespace)
+                && url::Url::parse(trimmed).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+            {
+                fields = link_source(fields, trimmed);
+                "link"
+            } else {
+                text = Some(value);
+                "text"
+            }
+        };
+        if count != board.changeCount() {
+            return Err("Clipboard changed. Try again.".into());
+        }
+        let mut source = NewSource::new("cerebri");
+        source.intent = Intent::Explicit;
+        let mut source = json!(source);
+        source.as_object_mut().unwrap().extend(fields);
+        let new = serde_json::from_value(json!({
+            "schema_version": 1,
+            "kind": kind,
+            "source": source,
+            "text": text,
+            "idempotency_key": new_key()
+        }))
+        .map_err(|e| e.to_string())?;
+        Ok((new, file))
+    }
+
+    impl App {
+        /// Available only to native menu actions. No HTTP route reads clipboard content.
+        pub async fn import_clipboard(&self) -> Result<(), String> {
+            let library = self.library.clone();
+            let (new, file) = tokio::task::spawn_blocking(move || {
+                first(&NSPasteboard::generalPasteboard(), &library)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            if let (Kind::Link, Some(url)) = (new.kind, &new.source.url)
+                && self.library.saved_before(url).await.map_err(|e| e.to_string())?.is_some()
+            {
+                return Err("This link is already in your library.".into());
+            }
+            self.library.save(None, new, file, Shelf::Library).await.map_err(|e| e.to_string())?;
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]

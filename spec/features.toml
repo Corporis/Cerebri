@@ -351,14 +351,14 @@ status = "done"
 
 [[feature]]
 id = "OCULI-001"
-title = "Oculi sends finished captures by itself; on by default once connected"
+title = "Cerebri accepts images through the post-copy hook"
 approach = "new"
 phase = "D"
 status = "done"
 
 [[feature]]
 id = "OCULI-QUEUE-001"
-title = "Oculi queues captures while Cerebri is closed; filed on the day they were taken"
+title = "The same Hepatis entry can be imported repeatedly without duplication"
 approach = "new"
 phase = "D"
 status = "done"
@@ -369,7 +369,7 @@ title = "macOS app that contains and starts the local service"
 approach = "new"
 phase = "E"
 status = "done"
-note = "Built by scripts/bundle.sh for this Mac. Not notarised, so not yet for others. Karakeep has no desktop app."
+note = "GPUI manages the main and Settings windows. Wry hosts React content. Left-click brings the library forward, right-click opens the menu. Built by scripts/bundle.sh for this Mac. Not notarised, so not yet for others. Karakeep has no desktop app."
 
 [[feature]]
 id = "EXT-001"
@@ -581,11 +581,12 @@ note = "P1, R1. The service reads the pasteboard when the page is pasted into: d
 
 [[feature]]
 id = "PROV-HEPATIS-001"
-title = "Keeping a copy in Hepatis saves it here, with its source, through the hook cerebri keep"
+title = "The installed post-copy hook forwards a single explicit copy and its source"
 approach = "new"
 phase = "H"
 status = "partial"
-note = "P1, R1. Hepatis runs every hook in its Application Scripts folder (Hepatis spec/hooks.md); cerebri keep maps the payload to NewItem, client hepatis, intent as Hepatis says, idempotency key from Hepatis, retry when Cerebri is not running. Tested against the service (src/tests/hepatis.rs). Settings installs the hook through the save panel of the app; the panel and a real keep from Hepatis are not yet tried by hand."
+note = "The desktop app installs the script once. Hepatis dispatches it on shift-cmd-C."
+
 
 [[feature]]
 id = "PROV-INFER-001"

@@ -5,14 +5,17 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-[build-dependencies]
-tauri-build = "2"
-
 [dependencies]
 cerebri-server.workspace = true
-tauri = { version = "2", features = ["image-png", "tray-icon"] }
-tauri-plugin-autostart = "2"
-tauri-plugin-dialog = "2"
+gpui = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46bf910399794d78b2ae83c10e", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46bf910399794d78b2ae83c10e" }
+async-channel = "2.5"
+auto-launch = "0.6"
+image.workspace = true
+serde_json.workspace = true
+tray-icon = "0.28"
+url = "2"
+wry = "0.58.2"
 tokio.workspace = true
 
 [lints]

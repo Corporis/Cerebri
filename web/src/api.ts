@@ -269,15 +269,6 @@ export function fromText(text: string): Adding | null {
 
 export type ZoteroSync = { added: number; known: number; skipped: number };
 
-/** The hook Hepatis runs for a kept copy, and whether it is in place. */
-export type HepatisHook = {
-  folder: string | null;
-  script: string;
-  hepatis_found: boolean;
-  /** `null` if Hepatis's folder cannot be read. */
-  installed: boolean | null;
-};
-
 export type ZoteroSettings = {
   on: boolean;
   last_sync: string | null;

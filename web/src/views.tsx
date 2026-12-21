@@ -17,7 +17,7 @@ import { type Card, call, get, localDay, type Overview, type Stage, type State, 
 import { Masonry, Tile } from "./grid";
 import { AgentSection } from "./agents";
 import { TagSection, TransferSection } from "./organize";
-import { HepatisSection, ZoteroSection } from "./sources";
+import { ZoteroSection } from "./sources";
 import { Button, clock, cx, dayName, Empty, Group, IconButton, Marked, origin, PLACES, Setting, useNotice } from "./parts";
 
 export type Filters = { kind?: string; from?: string; tag?: string; client?: string; folder?: string; color?: string };
@@ -57,16 +57,18 @@ export function More({ query }: { query: ReturnType<typeof useItems> }) {
   return <div ref={end} className="h-px" />;
 }
 
-export function LibraryView({ open, archived }: { open: (id: string) => void; archived: boolean }) {
+export function LibraryView({ open, archived, addItem }: { addItem: () => void; open: (id: string) => void; archived: boolean }) {
   const query = useItems({ archived: String(archived) });
   if (query.isSuccess && !query.isPlaceholderData && !query.cards.length)
     return archived ? (
       <Empty title="Nothing is archived">Archived items leave the library view. A search still finds them.</Empty>
     ) : (
-      <Empty title="Nothing here yet">
-        Drop a file, paste an address or press + to save the first one. Captures from connected apps arrive here by
-        themselves.
-      </Empty>
+      <div className="flex h-full flex-col items-center justify-center px-8 pb-8 text-center">
+        <img src="/logo.png" alt="" width="60" height="60" draggable={false} />
+        <h2 className="mt-4 text-[18px] font-semibold">Your library is empty</h2>
+        <p className="mt-1.5 text-quiet">Drop a file here or paste a link, image or text.</p>
+        <Button primary className="mt-5 h-8 px-4 font-medium" onClick={addItem}>Add an item</Button>
+      </div>
     );
   return (
     <div className="p-3.5">
@@ -127,7 +129,7 @@ export function DailyView({ day, setDay, open }: { day?: string; setDay: (d?: st
   if (days.isSuccess && !days.data.length)
     return (
       <Empty title="No captures yet">
-        Connect Oculi in Settings. Each day's captures then go into a folder of their own, made by the first one.
+        Paste a screenshot or drop an image here.
       </Empty>
     );
   const groups = Map.groupBy(query.cards, (c) => c.captured_at.slice(0, 10));
@@ -514,7 +516,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
   const client = useQueryClient();
   const notice = useNotice();
   const tokens = useQuery({ queryKey: ["tokens"], queryFn: () => get<Token[]>("/tokens") });
-  const [name, setName] = useState("Oculi");
+  const [name, setName] = useState("");
   const [permission, setPermission] = useState("add");
   const [secret, setSecret] = useState<string | null>(null);
   const bad = (e: Error) => notice({ text: e.message, bad: true });
@@ -548,12 +550,14 @@ export function SettingsView({ overview }: { overview?: Overview }) {
   const used = (t: Token) => (t.last_used_at ? `Last used ${dayName(localDay(new Date(t.last_used_at)))}` : "Never used");
   return (
     <div className="mx-auto max-w-150 p-6">
+      <AgentSection waiting={overview?.for_agents ?? 0} changed={changed} />
+      <details>
+      <summary className="cursor-pointer py-3">Developer API</summary>
       <Group title="Local service" note="Only apps on this Mac can connect.">
         <Setting name="Address">
           <code className="select-all font-mono text-note">{location.origin}</code>
         </Setting>
       </Group>
-      <AgentSection waiting={overview?.for_agents ?? 0} changed={changed} />
       {!!tokens.data?.length && (
         <Group title="Connected apps">
           {tokens.data.map((t) => (
@@ -564,8 +568,8 @@ export function SettingsView({ overview }: { overview?: Overview }) {
         </Group>
       )}
       <Group
-        title="Connect a new app"
-        note="The token is shown once. Copy Connection puts it and the address on the clipboard for Oculi."
+        title="Create API token"
+        note="The token is shown once. Copy Connection puts it and the address on the clipboard."
       >
         {secret ? (
           <div className="flex items-center gap-2 py-2.5">
@@ -578,11 +582,11 @@ export function SettingsView({ overview }: { overview?: Overview }) {
             </IconButton>
             <Button
               primary
-              title="The address and the token together, as Oculi reads them"
+              title="The address and the token together"
               onClick={() =>
                 navigator.clipboard
                   .writeText(`${location.origin}#token=${secret}`)
-                  .then(() => notice({ text: "Connection copied. In Oculi's menu, choose Cerebri, then connect." }), bad)
+                  .then(() => notice({ text: "Connection copied." }), bad)
               }
             >
               Copy Connection
@@ -628,7 +632,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
           </form>
         )}
       </Group>
-      <HepatisSection />
+      </details>
       <TagSection />
       <ZoteroSection />
       <TransferSection />

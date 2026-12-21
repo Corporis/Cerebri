@@ -38,7 +38,7 @@ pub fn link_file(data: &Path) -> PathBuf {
     data.join("sign-in-link")
 }
 
-fn new_key() -> String {
+pub(crate) fn new_key() -> String {
     let mut bytes = [0_u8; 32];
     getrandom::fill(&mut bytes).expect("the system gives random bytes");
     bytes.iter().map(|b| format!("{b:02x}")).collect()

@@ -1266,3 +1266,64 @@ async fn a_library_goes_out_and_comes_back_whole() {
     let why = Library::check_backup(&backup.folder).await.unwrap_err().to_string();
     assert!(why.contains("damaged"), "{why}");
 }
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn clipboard_first_item_only() {
+    use crate::pasteboard::native::first;
+    use cerebri_core::{Kind, Shelf};
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSData, NSString};
+
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let library = &service.library;
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let make = |kind: &str, value: &[u8]| {
+        let item = NSPasteboardItem::new();
+        assert!(item.setData_forType(&NSData::with_bytes(value), &NSString::from_str(kind)));
+        item
+    };
+    let put = |a: &NSPasteboardItem, b: &NSPasteboardItem| {
+        let a: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(a);
+        let b: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(b);
+        board.clearContents();
+        assert!(board.writeObjects(&NSArray::from_slice(&[a, b])));
+        assert_eq!(board.pasteboardItems().unwrap().count(), 2);
+    };
+    let text = "public.utf8-plain-text";
+    let second = make("public.png", MIXED);
+    assert!(second.setString_forType(
+        &NSString::from_str("https://second.example/"),
+        &NSString::from_str("org.chromium.source-url")
+    ));
+    put(&make(text, b"first"), &second);
+    let (new, file) = first(&board, library).unwrap();
+    assert_eq!(new.text.as_deref(), Some("first"));
+    assert!(file.is_none() && new.source.url.is_none());
+    library.save(None, new, file, Shelf::Library).await.unwrap();
+
+    put(&make("public.url", b"https://first.example/"), &make(text, b"second"));
+    let (link, _) = first(&board, library).unwrap();
+    assert_eq!(link.kind, Kind::Link);
+    assert_eq!(link.source.url.as_deref(), Some("https://first.example/"));
+
+    let path = folder.path().join("sample file.png");
+    std::fs::write(&path, MIXED).unwrap();
+    let url = url::Url::from_file_path(&path).unwrap();
+    for item in [make("public.png", MIXED), make("public.file-url", url.as_str().as_bytes())] {
+        put(&item, &make(text, b"second"));
+        let (new, file) = first(&board, library).unwrap();
+        assert_eq!(new.kind, Kind::Image);
+        let saved = library.save(None, new, file, Shelf::Library).await.unwrap();
+        let stored = folder.path().join("files").join(saved.item.path.unwrap());
+        assert_eq!(std::fs::read(stored).unwrap(), MIXED);
+    }
+    for item in [make("dev.corporis.unsupported", b"x"), make(text, b" ")] {
+        put(&item, &make(text, b"second"));
+        assert!(first(&board, library).is_err());
+    }
+    board.clearContents();
+    assert!(first(&board, library).is_err());
+}

@@ -670,6 +670,8 @@ mod tests {
 
     #[test]
     fn the_schema_names_every_field_of_the_result() {
+        use std::collections::BTreeSet;
+
         let mut all = serde_json::to_value(Understanding::default()).unwrap();
         for name in ["schema_version", "model", "duplicates", "related"] {
             all.as_object_mut().unwrap().remove(name);
@@ -677,8 +679,8 @@ mod tests {
         let schema = schema();
         let asked = schema["properties"].as_object().unwrap();
         assert_eq!(
-            all.as_object().unwrap().keys().collect::<Vec<_>>(),
-            asked.keys().collect::<Vec<_>>()
+            all.as_object().unwrap().keys().collect::<BTreeSet<_>>(),
+            asked.keys().collect::<BTreeSet<_>>()
         );
     }
 

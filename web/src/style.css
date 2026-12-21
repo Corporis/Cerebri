@@ -85,3 +85,62 @@
   --ink-blue-soft: light-dark(#cbe2fb, #234a73);
   --ink-pink-soft: light-dark(#fad4e2, #6b2f49);
 }
+
+/* The top row sits alongside the GPUI traffic lights. Keep the rail tinted
+   even on a brightly coloured desktop or an inactive window. */
+:root[data-shell="mac"] {
+  --color-ground: light-dark(#fafbfc, #1c1f25);
+  --color-card: light-dark(#ffffff, #252930);
+  --color-field: light-dark(#edf0f4, #2b3039);
+  --color-side: light-dark(#e9edf3f2, #161b23f2);
+  --color-quiet: light-dark(#586274, #a3acbc);
+  --color-accent-soft: light-dark(#d4e4fb, #233c5d);
+  --color-accent: light-dark(#135dbb, #81baff);
+  --bar: 50px;
+
+  body { background: transparent; }
+  .workspace { grid-template-rows: var(--bar) minmax(0, 1fr); }
+  .native-bar, .workspace > header {
+    height: var(--bar);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    user-select: none;
+    font-weight: 600;
+  }
+  .workspace > header {
+    grid-area: 1 / 2;
+    background: var(--color-ground);
+    padding-inline: 14px;
+    font-weight: 400;
+  }
+  .workspace[data-sidebar="false"] > header { padding-left: 88px; }
+  .workspace > header > button { width: 30px; height: 30px; border-radius: 7px; }
+  .workspace > header > button svg { width: 18px; height: 18px; }
+  .workspace .search-field {
+    width: clamp(180px, 28vw, 320px);
+    margin: 0;
+    height: 30px;
+    border-radius: 8px;
+    padding-inline: 10px;
+  }
+  .workspace > nav {
+    grid-area: 1 / 1 / 3 / 2;
+    width: 210px;
+    padding: 0 10px 10px;
+    gap: 2px;
+    user-select: none;
+  }
+  nav .native-bar { flex: none; padding-left: 78px; gap: 6px; font-size: 14px; }
+  .workspace > nav button.w-full {
+    height: 32px;
+    border-radius: 7px;
+    flex-shrink: 0;
+    gap: 10px;
+    padding-inline: 10px;
+  }
+  .workspace > nav button[aria-current] { font-weight: 600; }
+  .workspace > nav button[aria-current] span { color: inherit; }
+  .workspace > nav button.w-full:not([aria-current]) > svg { color: var(--color-quiet); }
+  .workspace > main { grid-area: 2 / 2; background: var(--color-ground); }
+}

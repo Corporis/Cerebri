@@ -29,6 +29,10 @@ import { DailyView, type Filters, InboxView, LibraryView, Row, SearchView, Setti
 
 const VIEWS = ["library", "inbox", "daily", "highlights", "archive", "collection", "trash", "settings"] as const;
 type View = (typeof VIEWS)[number];
+const titles: Record<View, string> = {
+  library: "Library", inbox: "Inbox", daily: "Daily captures", highlights: "Highlights",
+  archive: "Archive", collection: "Collection", trash: "Trash", settings: "Settings",
+};
 
 /** The address holds the place: #/daily/2026-12-16, #/collection/4f… or #/library?item=…&mark=… */
 function readPlace() {
@@ -113,6 +117,18 @@ function AddDialog({ close, send }: { close: () => void; send: (things: Adding[]
   );
 }
 
+declare global {
+  interface Window {
+    cerebriShell?: "library" | "settings";
+    ipc?: { postMessage: (message: string) => void };
+  }
+}
+
+function titlebar(event: React.MouseEvent) {
+  if (event.button !== 0 || (event.target as Element).closest("button, input, .search-field")) return;
+  window.ipc?.postMessage(event.detail === 2 ? "zoom" : "drag");
+}
+
 function App() {
   const { view, day, item, mark, q: asked, go } = usePlace();
   const client = useQueryClient();
@@ -190,6 +206,7 @@ function App() {
   );
 
   useEffect(() => {
+    if (window.cerebriShell === "settings") return;
     const typing = (e: Event) => e.target instanceof HTMLElement && !!e.target.closest("input, textarea, dialog");
     const take = (data: DataTransfer | null): Adding[] => {
       const files = [...(data?.files ?? [])];
@@ -251,6 +268,15 @@ function App() {
       </Empty>
     );
 
+  if (window.cerebriShell === "settings")
+    return <div className="flex h-full flex-col bg-ground">
+      <header className="native-bar shrink-0 justify-center border-b border-line" onMouseDown={titlebar}>Settings</header>
+      <main className="min-h-0 flex-1 overflow-y-auto"><SettingsView overview={o} /></main>
+    </div>;
+
+  const title = searching ? "Search" : view === "collection"
+    ? collections.data?.find((c) => c.id === day)?.name ?? titles.collection
+    : titles[view];
   const body = item ? (
     <Detail
       key={item}
@@ -279,28 +305,31 @@ function App() {
   ) : view === "settings" ? (
     <SettingsView overview={o} />
   ) : (
-    <LibraryView key={view} open={open} archived={view === "archive"} />
+    <LibraryView addItem={() => setAdding(true)} key={view} open={open} archived={view === "archive"} />
   );
 
   return (
     <Picked value={selection}>
-    <div className="grid h-full grid-cols-[auto_1fr] grid-rows-[36px_1fr_24px]">
+    <div data-sidebar={sidebar} className="workspace grid h-full grid-cols-[auto_1fr] grid-rows-[36px_1fr_24px]">
       <header
-        data-tauri-drag-region
-        className="col-span-2 flex items-center gap-2 border-b border-line bg-side px-2.5 [[data-shell=mac]_&]:pl-20"
+        onMouseDown={window.cerebriShell ? titlebar : undefined}
+        className="col-span-2 flex items-center gap-2 border-b border-line bg-side px-2.5"
       >
-        <img src="/logo.png" alt="" className="size-5" />
-        <span className="font-semibold">Cerebri</span>
+        {!window.cerebriShell && <>
+          <img src="/logo.png" alt="" className="size-5" />
+          <span className="font-semibold">Cerebri</span>
+        </>}
         <IconButton label={sidebar ? "Hide the sidebar" : "Show the sidebar"} onClick={() => setSidebar(!sidebar)}>
           <PanelLeft size={15} />
         </IconButton>
-        <div className="mx-auto flex h-6.5 w-110 max-w-[50vw] items-center gap-1.5 rounded-md bg-field px-2 focus-within:outline-2 focus-within:outline-accent-fill">
+        {window.cerebriShell && <h1 className="min-w-0 flex-1 truncate text-title font-semibold">{title}</h1>}
+        <div className="search-field mx-auto flex h-6.5 w-110 max-w-[50vw] items-center gap-1.5 rounded-md bg-field px-2 focus-within:outline-2 focus-within:outline-accent-fill">
           <Search size={13} className="shrink-0 text-quiet" />
           <input
             ref={field}
             type="text"
             aria-label="Search"
-            placeholder="Search titles, text, and words in images"
+            placeholder="Search library"
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
@@ -329,6 +358,9 @@ function App() {
       </header>
 
       <nav aria-label="Library" hidden={!sidebar} className="flex w-55 flex-col border-r border-line bg-side p-2 [&[hidden]]:hidden">
+        {window.cerebriShell && <div className="native-bar" onMouseDown={titlebar}>
+          <img src="/logo.png" alt="" draggable={false} width="20" height="20" />Cerebri
+        </div>}
         <Row icon={<LayoutGrid size={15} />} count={o?.items} on={view === "library"} onClick={() => show("library")}>
           Library
         </Row>
@@ -371,13 +403,21 @@ function App() {
             </Row>
           ))}
         </div>
-        <Row icon={<Settings2 size={15} />} on={view === "settings"} onClick={() => show("settings")}>
+        {window.cerebriShell ? (
+          <div className="flex shrink-0 items-center gap-2 border-t border-line px-1 pt-2 text-note text-quiet">
+            <span className={`size-1.5 shrink-0 rounded-full ${overview.isError ? "bg-bad" : "bg-good"}`} />
+            <span className="min-w-0 flex-1 truncate" title={overview.error?.message}>
+              {overview.isError ? overview.error.message : o ? `${o.items.toLocaleString("en-US")} ${o.items === 1 ? "item" : "items"} · ${size(o.bytes)}` : "This Mac"}
+            </span>
+            <IconButton label="Settings" onClick={() => window.ipc?.postMessage("settings")}><Settings2 size={16} /></IconButton>
+          </div>
+        ) : <Row icon={<Settings2 size={15} />} on={view === "settings"} onClick={() => show("settings")}>
           Settings
-        </Row>
+        </Row>}
       </nav>
       <main className="col-start-2 min-h-0 min-w-0 overflow-y-auto">{body}</main>
 
-      <footer className="col-span-2 flex items-center justify-between border-t border-line bg-side px-2.5 text-small text-quiet">
+      {!window.cerebriShell && <footer className="col-span-2 flex items-center justify-between border-t border-line bg-side px-2.5 text-small text-quiet">
         <span className="flex items-center gap-1.5">
           <span className={`size-1.5 rounded-full ${overview.isError ? "bg-bad" : "bg-good"}`} />
           {overview.isError ? overview.error.message : "This Mac"}
@@ -387,7 +427,7 @@ function App() {
             {o.items.toLocaleString("en-US")} {o.items === 1 ? "item" : "items"} · {size(o.bytes)}
           </span>
         )}
-      </footer>
+      </footer>}
 
       {dropping && (
         <div className="pointer-events-none fixed inset-2 z-40 grid place-items-center rounded-lg border-2 border-dashed border-accent-fill bg-accent-fill/10">
@@ -406,6 +446,7 @@ function App() {
 }
 
 async function start() {
+  if (window.cerebriShell) document.documentElement.dataset.shell = "mac";
   // #key=…, or #key=…&to=/settings to land somewhere: a link an agent or a
   // script can open signed in, at the view it wants.
   const signIn = /^#key=([0-9a-f]+)(?:&to=(\/[^#]*))?$/.exec(location.hash);

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tan
 import {
   Archive,
   CalendarDays,
+  ListChecks,
   File,
   FolderClosed,
   FolderSearch,
@@ -141,16 +142,40 @@ function App() {
   const [collecting, setCollecting] = useState<{ query?: string } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const collections = useCollections();
+  const order = useRef<string[]>([]);
+  const anchor = useRef<string | null>(null);
   const selection = useMemo(
     () => ({
       ids: picked,
-      toggle: (id: string) =>
-        setPicked((old) => {
-          const next = new Set(old);
+      register: (ids: string[]) => {
+        order.current = ids;
+        if (!picked.size) return;
+        const visible = new Set(ids);
+        const kept = [...picked].filter((id) => visible.has(id));
+        if (kept.length !== picked.size) setPicked(new Set(kept));
+      },
+      toggle: (id: string, range: boolean) => {
+        const list = order.current;
+        const end = list.indexOf(id);
+        if (end < 0) return;
+        const start = range && anchor.current ? list.indexOf(anchor.current) : -1;
+        const next = new Set(picked);
+        if (start >= 0) {
+          for (const key of list.slice(Math.min(start, end), Math.max(start, end) + 1)) next.add(key);
+        } else {
           if (!next.delete(id)) next.add(id);
-          return next;
-        }),
-      clear: () => setPicked(new Set()),
+          anchor.current = next.has(id) ? id : null;
+        }
+        setPicked(next);
+      },
+      selectAll: () => {
+        anchor.current = order.current[0] ?? null;
+        setPicked(new Set(order.current));
+      },
+      clear: () => {
+        anchor.current = null;
+        setPicked(new Set());
+      },
     }),
     [picked],
   );
@@ -158,6 +183,7 @@ function App() {
   const words = useDeferredValue(q.trim());
   const searching = !!words || Object.values(filters).some(Boolean);
 
+  const selectable = !item && view !== "settings" && (searching || (view !== "trash" && view !== "highlights"));
   const overview = useQuery({
     queryKey: ["overview"],
     queryFn: () => get<Overview>(`/overview?today=${localDay()}`),
@@ -207,7 +233,7 @@ function App() {
 
   useEffect(() => {
     if (window.cerebriShell === "settings") return;
-    const typing = (e: Event) => e.target instanceof HTMLElement && !!e.target.closest("input, textarea, dialog");
+    const typing = (e: Event) => e.target instanceof HTMLElement && !!e.target.closest("input, textarea, select, dialog, [contenteditable]");
     const take = (data: DataTransfer | null): Adding[] => {
       const files = [...(data?.files ?? [])];
       if (files.length) return files.map((file) => ({ file }));
@@ -221,7 +247,11 @@ function App() {
       void pastedFrom().then((from) => send(things, from));
     };
     const key = (e: KeyboardEvent) => {
-      if (e.metaKey && e.key === "k") {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (selectable && !typing(e) && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        selection.selectAll();
+      } else if (e.metaKey && e.key === "k") {
         e.preventDefault();
         field.current?.focus();
         field.current?.select();
@@ -249,9 +279,12 @@ function App() {
     return () => {
       for (const [name, run] of all) removeEventListener(name, run as EventListener);
     };
-  }, [send, go, notice, item, view, day, selection]);
+  }, [send, go, notice, item, view, day, selection, selectable]);
   // A selection that is out of sight would be a trap.
-  useEffect(() => setPicked(new Set()), [view, day, words, filters]);
+  useEffect(() => {
+    anchor.current = null;
+    setPicked(new Set());
+  }, [view, day, words, filters, item]);
 
   const show = (next: View, id?: string) => {
     setQ("");
@@ -352,6 +385,11 @@ function App() {
             <kbd className="font-sans text-small text-quiet">⌘K</kbd>
           )}
         </div>
+        {selectable && (
+          <IconButton label="Select all loaded items (⌘A)" onClick={selection.selectAll}>
+            <ListChecks size={16} />
+          </IconButton>
+        )}
         <IconButton label="Add a file, address or text" onClick={() => setAdding(true)}>
           <Plus size={16} />
         </IconButton>

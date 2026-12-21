@@ -1,9 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, EyeOff, FolderPlus, Tag, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { type Card, type Collection, call, get, type Highlight } from "./api";
-import { Masonry, useSelection } from "./grid";
+import { Masonry, useCardList, useSelection } from "./grid";
 import { Button, Empty, Group, IconButton, origin, Setting, useNotice } from "./parts";
 import { More, useItems } from "./views";
 
@@ -91,6 +91,7 @@ export function CollectionView({ id, open, gone }: { id: string; open: (id: stri
   const [changing, setChanging] = useState(false);
   const [sure, setSure] = useState(false);
   const own = all.data?.find((c) => c.id === id);
+  const activate = useCardList(own ? query.cards : [], open);
   if (all.isSuccess && !own) return <Empty title="This collection is gone">Its items are still in the library.</Empty>;
   if (!own) return null;
   const remove = () =>
@@ -127,7 +128,7 @@ export function CollectionView({ id, open, gone }: { id: string; open: (id: stri
           {own.query ? "New items that fit the search appear here by themselves." : "Select items anywhere and choose Add to Collection."}
         </Empty>
       ) : (
-        <Masonry cards={query.cards} open={open} />
+        <Masonry cards={query.cards} open={activate} />
       )}
       <More query={query} />
       {changing && <CollectionDialog old={own} close={() => setChanging(false)} />}
@@ -183,7 +184,7 @@ export function BulkBar({ view, collection }: { view: string; collection?: strin
   const collections = useCollections();
   const [tagging, setTagging] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
-  if (!ids.size) return null;
+  const moving = useRef(false);
   const act = async (action: unknown, said: string, undo?: () => Promise<unknown>) => {
     const bad = (e: Error) => notice({ text: e.message, bad: true });
     try {
@@ -197,7 +198,30 @@ export function BulkBar({ view, collection }: { view: string; collection?: strin
     notice({ text: said, action: undo && { label: "Undo", run: () => void undo().then(again, bad) } });
   };
   const n = `${ids.size} ${ids.size === 1 ? "item" : "items"}`;
-  const all = [...ids];
+  const trash = async () => {
+    if (moving.current || !ids.size) return;
+    moving.current = true;
+    const all = [...ids];
+    try {
+      await act("trash", `${n} moved to the Trash`, async () => {
+        for (const id of all) await call("POST", `/items/${id}/restore`);
+      });
+    } finally {
+      moving.current = false;
+    }
+  };
+  const onDelete = useEffectEvent((e: KeyboardEvent) => {
+    if (!ids.size || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
+    if (e.key !== "Backspace" && e.key !== "Delete") return;
+    if (e.target instanceof Element && e.target.closest("input, textarea, select, dialog, [contenteditable]")) return;
+    e.preventDefault();
+    void trash();
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", onDelete);
+    return () => window.removeEventListener("keydown", onDelete);
+  }, []);
+  if (!ids.size) return null;
   const archived = view === "archive";
   const plain = collections.data?.filter((c) => !c.query) ?? [];
   const here = plain.find((c) => c.id === collection);
@@ -205,7 +229,7 @@ export function BulkBar({ view, collection }: { view: string; collection?: strin
     <div
       role="toolbar"
       aria-label="Selected items"
-      className="fixed bottom-9 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-lg border border-line bg-card px-2 py-1.5 shadow-lg"
+      className="fixed bottom-9 left-1/2 z-30 flex w-max max-w-[96vw] flex-wrap justify-center -translate-x-1/2 items-center gap-1.5 rounded-lg border border-line bg-card px-2 py-1.5 shadow-lg"
     >
       <IconButton label="Clear the selection" onClick={clear}>
         <X size={14} />
@@ -265,16 +289,9 @@ export function BulkBar({ view, collection }: { view: string; collection?: strin
       <IconButton label="Keep from agents" onClick={() => act({ keep_from_agents: true }, `${n} kept from agents`)}>
         <EyeOff size={14} />
       </IconButton>
-      <IconButton
-        label="Move to the Trash"
-        onClick={() =>
-          act("trash", `${n} moved to the Trash`, async () => {
-            for (const id of all) await call("POST", `/items/${id}/restore`);
-          })
-        }
-      >
-        <Trash2 size={14} />
-      </IconButton>
+      <Button title="Move to the Trash (Delete)" onClick={trash} className="flex items-center gap-1">
+        <Trash2 size={14} /> Delete
+      </Button>
       {making && (
         <CollectionDialog close={() => setMaking(false)} made={(id) => act({ collect: id }, `${n} added to the collection`)} />
       )}

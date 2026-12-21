@@ -14,7 +14,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Card, call, get, localDay, type Overview, type Stage, type State, thumbnailUrl, type Token } from "./api";
-import { Masonry, Tile } from "./grid";
+import { Masonry, PickCard, Tile, useCardList } from "./grid";
 import { AgentSection } from "./agents";
 import { TagSection, TransferSection } from "./organize";
 import { ZoteroSection } from "./sources";
@@ -59,6 +59,7 @@ export function More({ query }: { query: ReturnType<typeof useItems> }) {
 
 export function LibraryView({ open, archived, addItem }: { addItem: () => void; open: (id: string) => void; archived: boolean }) {
   const query = useItems({ archived: String(archived) });
+  const activate = useCardList(query.cards, open);
   if (query.isSuccess && !query.isPlaceholderData && !query.cards.length)
     return archived ? (
       <Empty title="Nothing is archived">Archived items leave the library view. A search still finds them.</Empty>
@@ -72,7 +73,7 @@ export function LibraryView({ open, archived, addItem }: { addItem: () => void; 
     );
   return (
     <div className="p-3.5">
-      <Masonry cards={query.cards} open={open} />
+      <Masonry cards={query.cards} open={activate} />
       <More query={query} />
     </div>
   );
@@ -123,6 +124,7 @@ export function Small({ card, large }: { card: Card; large?: boolean }) {
 export function DailyView({ day, setDay, open }: { day?: string; setDay: (d?: string) => void; open: (id: string) => void }) {
   const days = useQuery({ queryKey: ["days"], queryFn: () => get<{ day: string; count: number }[]>("/days") });
   const query = useItems({ daily: "true", day });
+  const activate = useCardList(query.isPlaceholderData ? [] : query.cards, open);
   const today = localDay();
   const yesterday = localDay(new Date(Date.now() - 86_400_000));
   const name = (d: string) => (d === today ? "Today" : d === yesterday ? "Yesterday" : dayName(d));
@@ -159,7 +161,7 @@ export function DailyView({ day, setDay, open }: { day?: string; setDay: (d?: st
             </header>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
               {cards.map((c) => (
-                <Tile key={c.id} card={c} open={open} even />
+                <Tile key={c.id} card={c} open={activate} even />
               ))}
             </div>
           </section>
@@ -260,6 +262,7 @@ export function SearchView(props: {
 }) {
   const { q, filters, setFilters } = props;
   const query = useItems({ q, ...filters });
+  const activate = useCardList(query.isPlaceholderData ? [] : query.cards, props.open);
   const tags = useQuery({ queryKey: ["tags"], queryFn: () => get<{ name: string; count: number }[]>("/tags") });
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => get<string[]>("/clients") });
   const folders = useQuery({ queryKey: ["folders"], queryFn: () => get<string[]>("/folders") });
@@ -343,30 +346,32 @@ export function SearchView(props: {
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {none && <Empty title="Nothing found">Try fewer or shorter words, or fewer filters.</Empty>}
         {query.cards.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            onClick={() => props.open(card.id)}
-            className="flex w-full gap-3 rounded-md p-2 text-left hover:bg-hover"
-          >
-            <Small card={card} large />
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">
-                <Marked text={card.title} query={q} />
-              </p>
-              <p className="line-clamp-2 break-words text-note text-quiet">
-                <Marked text={card.snippet ?? card.excerpt ?? ""} query={q} />
-              </p>
-              <p className="mt-1.5 flex items-center gap-1.5 text-small text-quiet">
-                {card.matched_in?.map((place) => (
-                  <span key={place} className="rounded-sm bg-field px-1.5 text-ink">
-                    {PLACES[place]}
-                  </span>
-                ))}
-                {origin(card)}
-              </p>
-            </div>
-          </button>
+          <div key={card.id} className="flex items-center gap-2 pl-2">
+            <PickCard card={card} />
+            <button
+              type="button"
+              onClick={(e) => activate(e, card.id)}
+              className="flex min-w-0 flex-1 gap-3 rounded-md p-2 text-left hover:bg-hover"
+            >
+              <Small card={card} large />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">
+                  <Marked text={card.title} query={q} />
+                </p>
+                <p className="line-clamp-2 break-words text-note text-quiet">
+                  <Marked text={card.snippet ?? card.excerpt ?? ""} query={q} />
+                </p>
+                <p className="mt-1.5 flex items-center gap-1.5 text-small text-quiet">
+                  {card.matched_in?.map((place) => (
+                    <span key={place} className="rounded-sm bg-field px-1.5 text-ink">
+                      {PLACES[place]}
+                    </span>
+                  ))}
+                  {origin(card)}
+                </p>
+              </div>
+            </button>
+          </div>
         ))}
         <More query={query} />
       </div>
@@ -435,6 +440,7 @@ export function InboxView({ open }: { open: (id: string) => void }) {
           ? "In progress"
           : "Waiting for an agent",
   );
+  const activate = useCardList([...groups.values()].flat(), open);
   if (inbox.isSuccess && !inbox.data.length)
     return <Empty title="Nothing in the Inbox">New items show here while their text is read.</Empty>;
   return (
@@ -465,7 +471,8 @@ export function InboxView({ open }: { open: (id: string) => void }) {
                     has(card, "failed") && "rounded-md border-transparent bg-bad-soft",
                   )}
                 >
-                  <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => open(card.id)}>
+                  <PickCard card={card} />
+                  <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={(e) => activate(e, card.id)}>
                     <Small card={card} />
                     <span className="min-w-0">
                       <span className="block truncate font-medium">{card.title}</span>

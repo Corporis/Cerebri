@@ -56,6 +56,13 @@ archive; and every item remembers where it came from.
   <img src="docs/media/item.png" alt="A PDF opened, with its notes, collections, tags and source beside it" width="100%" />
 </p>
 
+## Select and delete items
+
+Click a check circle or ⌘-click an item to select it. Shift-click extends the
+selection to another item. ⌘A selects all loaded items in the current view.
+Press Delete to move the selection to the Trash, or Esc to clear it. Use Undo
+to reverse a deletion or Put Back in the Trash to restore individual items.
+
 ## The Corporis family
 
 - **[Hepatis](https://github.com/Corporis/Hepatis)** records clipboard history.

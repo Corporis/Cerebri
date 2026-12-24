@@ -139,6 +139,14 @@ phase = "C"
 status = "done"
 
 [[feature]]
+id = "FIND-CHAT-001"
+title = "Ask the library in a floating chat box; answers name the items they rest on"
+approach = "new"
+phase = "C"
+status = "done"
+note = "Rules read the question and find the items, the connected model answers from their index entries. The conversation is not stored."
+
+[[feature]]
 id = "FIND-QUERY-001"
 title = "Typed filters with and, or, not and brackets"
 approach = "rewrite"
@@ -327,11 +335,11 @@ note = "Works on a Claude plan, and stays off unless CEREBRI_RUN_CLAUDE_CODE is 
 
 [[feature]]
 id = "AGENT-PLUGIN-001"
-title = "Plugins for Claude Code and Codex with the MCP connection and shared skills"
+title = "Claude Code and Codex add Cerebri as an MCP server themselves; shared skills to copy"
 approach = "replace"
 phase = "C"
 status = "partial"
-note = "Written by Settings > Connect. Run in Claude Code; the one for Codex is not yet installed anywhere."
+note = "The token is made at the first start of cerebri mcp --as. Nothing about it in Settings."
 
 # --- Clients ----------------------------------------------------------------
 
@@ -495,6 +503,13 @@ status = "done"
 [[feature]]
 id = "ORG-BULK-001"
 title = "Select several items and act on them"
+approach = "rewrite"
+phase = "F"
+status = "done"
+
+[[feature]]
+id = "ORG-MENU-001"
+title = "A right click on an item opens, archives or deletes it, or the selection it is in"
 approach = "rewrite"
 phase = "F"
 status = "done"

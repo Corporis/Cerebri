@@ -1,0 +1,38 @@
+# Words that mean nearly the same, to search for all of them. One idea to a line.
+benchmark, 基准, 基准测试, 跑分, 性能测试, 性能对比, benchmarks, throughput, latency, tokens/s, 吞吐
+性能, performance, 耗时, 帧率, fps, 速度
+论文, 文献, paper, papers, article, journal, sciencedirect, arxiv, doi, abstract, 期刊
+实验, experiment, experiments, 测量, measurement
+图表, 曲线, chart, plot, graph, figure, 折线图, 柱状图, 散点图
+表格, table, spreadsheet, 电子表格
+流程图, 架构图, diagram, flowchart, architecture, 示意图
+结构式, 分子, 化学结构, molecule, chemical structure, 分子结构, polymer
+公式, 方程, formula, equation
+代码, code, 源码, source code, 函数
+终端, 命令行, terminal, shell, console, 命令
+报错, 错误, 异常, error, exception, failed, traceback, 崩溃, crash, panic
+会议, 组会, 开会, meeting, 纪要, minutes
+聊天, 对话, 消息, chat, message, 微信, wechat, slack
+邮件, email, mail, 收件箱, inbox
+日程, 日历, calendar, schedule, 行程, deadline, 截止
+待办, 任务, todo, task, tasks
+发票, 收据, invoice, receipt, 账单, bill
+订单, order, 购物, 快递, 物流
+价格, price, pricing, 费用, cost
+海报, poster
+界面, ui, interface, 窗口, window, 设计稿, mockup, 原型
+设置, 配置, settings, preferences, config, configuration
+网站, 网页, website, webpage
+地图, map, 路线, route
+人像, 照片, photo, portrait
+猫, 猫咪, cat, kitten
+狗, 小狗, dog, puppy
+食物, 菜, 美食, food, dish, 菜谱, recipe
+笔记, note, notes
+教程, tutorial, guide, 指南, 文档, documentation
+模型, model, 训练, training
+数据, data, dataset, 数据集
+新闻, news, 报道
+视频, video
+音乐, music, 歌曲, song
+书, book, 书籍

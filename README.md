@@ -60,8 +60,10 @@ archive; and every item remembers where it came from.
 
 Click a check circle or ⌘-click an item to select it. Shift-click extends the
 selection to another item. ⌘A selects all loaded items in the current view.
-Press Delete to move the selection to the Trash, or Esc to clear it. Use Undo
-to reverse a deletion or Put Back in the Trash to restore individual items.
+Press Delete to move the selection to the Trash, or Esc to clear it. A right
+click on an item opens, archives or deletes it, or the whole selection if it is
+part of one. Use Undo to reverse a deletion or Put Back in the Trash to restore
+individual items.
 
 ## The Corporis family
 
@@ -76,10 +78,19 @@ to reverse a deletion or Put Back in the Trash to restore individual items.
 ## With an agent, if you want one
 
 Codex, Claude Code, an API key or a model on your Mac can describe your images
-and find them from a sentence: `/cerebri:find-image the orange poster from last
-week`. Nothing is sent anywhere until you turn something on. Agents get text,
+and answer questions about what you saved. Nothing is sent anywhere until you turn something on. Agents get text,
 see an original only after you allow it, once, never see the folders you keep
 from them, and Settings lists everything they did.
+
+To search the library from inside an agent, add Cerebri to it as an MCP server:
+
+```sh
+codex mcp add cerebri -- /Applications/Cerebri.app/Contents/MacOS/cerebri mcp --as codex
+claude mcp add -s user cerebri -- /Applications/Cerebri.app/Contents/MacOS/cerebri mcp --as claude-code
+```
+
+The folders in [`skills`](skills) are optional: copied to `~/.claude/skills` or
+`~/.agents/skills`, they find an image from a description or describe what waits.
 
 <p align="center">
   <img src="docs/media/settings.png" alt="Settings: the local service, subscriptions and API keys, and what new captures may be described" width="100%" />

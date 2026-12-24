@@ -48,10 +48,9 @@ impl Service {
             Ok(token) => token,
             Err(_) => {
                 let file = data.join("agents").join(token_file(agent));
-                std::fs::read_to_string(file).map_err(|_| match agent {
-                    OWN => "Cerebri has not run yet. Start it with: cerebri".to_owned(),
-                    _ => "Connect this agent in Cerebri › Settings › Agents first.".to_owned(),
-                })?
+                std::fs::read_to_string(file).map_err(
+                    |_| "Cerebri has not run yet. Open the app, or start it with: cerebri",
+                )?
             }
         };
         let http = Client::builder().no_proxy().build().map_err(|e| e.to_string())?;

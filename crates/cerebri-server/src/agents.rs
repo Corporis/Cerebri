@@ -1,18 +1,22 @@
 //! The interface's side of agents: who is connected, what they may see, and
 //! the answers to their questions. No token opens these routes.
 
-use std::path::{Path as FilePath, PathBuf};
-use std::{fs, io};
+use std::convert::Infallible;
+use std::path::Path as FilePath;
 
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use cerebri_core::{Scope, Settings, Stage};
+use cerebri_core::{Library, Message, Scope, Settings, Stage};
 use cerebri_models::{Provider, keys};
-use rust_embed::RustEmbed;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::mpsc::unbounded_channel;
+use tokio::task::JoinSet;
 
 use crate::app::App;
 use crate::reply::{Failure, Reply};
@@ -22,13 +26,14 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/agents", get(overview).put(change))
         .route("/agents/key/{provider}", put(save_key).delete(delete_key))
-        .route("/agents/connect/{agent}", post(connect))
         .route("/agents/log", get(log))
         .route("/private-folders", put(set_private))
         .route("/approvals", get(approvals))
         .route("/approvals/{id}", post(answer))
         .route("/describe", post(describe))
         .route("/sentence", post(sentence))
+        .route("/chat", post(chat))
+        .route("/chat/prepare", post(prepare))
         .route("/items/{id}/suggestions", post(accept))
         .route("/items/{id}/suggestions/dismiss", post(dismiss))
         .route("/rerun/{stage}", post(rerun))
@@ -129,95 +134,25 @@ async fn delete_key(State(app): State<App>, Path(id): Path<String>) -> Reply<Sta
 const AGENT: [Scope; 4] =
     [Scope::ItemsRead, Scope::OriginalsRequest, Scope::SuggestionsWrite, Scope::TasksWork];
 
-/// Agents that get a token in a file of their own and the command to add.
-pub const AGENTS: [(&str, &str); 2] = [("claude-code", "Claude Code"), ("codex", "Codex")];
+/// Agents that have a token in a file of their own.
+const AGENTS: [(&str, &str); 2] = [("claude-code", "Claude Code"), ("codex", "Codex")];
 
 pub fn token_file(agent: &str) -> String {
     format!("{agent}.token")
 }
 
-/// The skills, the same for every agent.
-#[derive(RustEmbed)]
-#[folder = "../../plugin/skills"]
-struct Skills;
-
-/// Quoted for a shell.
-fn quoted(path: &FilePath) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
-}
-
-/// Writes a marketplace with one plugin: the skills and the way to this program.
-/// Nothing of the agent's own is touched; the user runs the command themselves.
-fn write_plugin(app: &App, id: &str) -> io::Result<PathBuf> {
-    let root = app.library.data().join("agents").join(id);
-    let plugin = root.join("plugins/cerebri");
-    if plugin.exists() {
-        fs::remove_dir_all(&plugin)?;
-    }
-    for name in Skills::iter() {
-        let path = plugin.join("skills").join(&*name);
-        fs::create_dir_all(path.parent().expect("inside the plugin"))?;
-        fs::write(path, Skills::get(&name).expect("listed").data)?;
-    }
-    let args = [
-        "--data",
-        &app.library.data().to_string_lossy(),
-        "--port",
-        &app.port().to_string(),
-        "mcp",
-        "--as",
-        id,
-    ]
-    .map(str::to_owned);
-    let servers = json!({ "cerebri": { "command": app.command_line, "args": args } });
-    let about = "Find, describe and organise what is saved in Cerebri on this Mac.";
-    let manifest = json!({
-        "name": "cerebri", "version": env!("CARGO_PKG_VERSION"), "description": about,
-        "author": { "name": "Corporis" }, "license": "MIT",
-    });
-    let (folder, catalogue, listed) = if id == "codex" {
-        let mut entry = json!({ "name": "cerebri", "category": "Productivity" });
-        entry["source"] = json!({ "source": "local", "path": "./plugins/cerebri" });
-        entry["policy"] = json!({ "installation": "AVAILABLE", "authentication": "ON_INSTALL" });
-        (".codex-plugin", ".agents/plugins", json!({ "name": "cerebri", "plugins": [entry] }))
-    } else {
-        let entry =
-            json!({ "name": "cerebri", "source": "./plugins/cerebri", "description": about });
-        let owner = json!({ "name": "Corporis" });
-        let listed =
-            json!({ "name": "cerebri", "owner": owner, "description": about, "plugins": [entry] });
-        (".claude-plugin", ".claude-plugin", listed)
+/// Lets in an agent that the person added to that agent's own settings
+/// (`codex mcp add`): its token is made the first time it starts `mcp`. One
+/// that was revoked stays out, since its file is still there.
+pub async fn admit(root: &FilePath, data: &FilePath, agent: &str) -> cerebri_core::Result<()> {
+    let Some((id, name)) = AGENTS.into_iter().find(|(id, _)| *id == agent) else {
+        return Ok(());
     };
-    let mut manifest = manifest;
-    if id == "codex" {
-        manifest["skills"] = json!("./skills/");
-        manifest["mcpServers"] = json!("./.mcp.json");
+    let file = token_file(id);
+    if data.join("agents").join(&file).exists() || !data.join("cerebri.db").exists() {
+        return Ok(());
     }
-    for (path, value) in [
-        (plugin.join(folder).join("plugin.json"), manifest),
-        (plugin.join(".mcp.json"), json!({ "mcpServers": servers })),
-        (root.join(catalogue).join("marketplace.json"), listed),
-    ] {
-        fs::create_dir_all(path.parent().expect("has a folder"))?;
-        fs::write(path, format!("{value:#}\n"))?;
-    }
-    Ok(root)
-}
-
-async fn connect(State(app): State<App>, Path(agent): Path<String>) -> Reply<Json<Value>> {
-    let (id, name) =
-        AGENTS.into_iter().find(|(id, _)| *id == agent).ok_or_else(Failure::not_found)?;
-    app.library.local_token(&token_file(id), name, &AGENT).await?;
-    let root = quoted(&write_plugin(&app, id)?);
-    let command = match id {
-        "codex" => {
-            format!("codex plugin marketplace add {root} && codex plugin add cerebri@cerebri")
-        }
-        _ => {
-            format!("claude plugin marketplace add {root} && claude plugin install cerebri@cerebri")
-        }
-    };
-    Ok(Json(json!({ "command": command })))
+    Library::open_index_only(root, data).await?.local_token(&file, name, &AGENT).await
 }
 
 async fn log(State(app): State<App>) -> Reply<Json<Value>> {
@@ -279,6 +214,47 @@ struct Sentence {
 
 async fn sentence(State(app): State<App>, Json(s): Json<Sentence>) -> Reply<Json<Value>> {
     Ok(Json(json!({ "query": app.library.parse_sentence(&s.text, &s.today).await? })))
+}
+
+/// One JSON object to a line: what is being done, pieces of the answer, and at
+/// the end the whole answer or the problem.
+async fn chat(State(app): State<App>, Json(message): Json<Message>) -> Response {
+    let (lines, waiting) = unbounded_channel::<Value>();
+    // Ends with the response: whoever stops listening stops the model.
+    let mut work = JoinSet::new();
+    work.spawn(async move {
+        let (tell, mut progress) = unbounded_channel();
+        let answering = async {
+            let said = app.library.chat(&message, &tell).await;
+            drop(tell);
+            said
+        };
+        let telling = async {
+            while let Some(step) = progress.recv().await {
+                let _ = lines.send(json!(step));
+            }
+        };
+        let last = match tokio::join!(answering, telling).0 {
+            Ok(said) => {
+                let items: Vec<&str> = said.items.iter().map(|item| item.uid.as_str()).collect();
+                json!({ "step": "done", "answer": said.answer, "items": items,
+                    "open_item_kept_out": said.open_item_kept_out })
+            }
+            Err(error) => json!({ "step": "failed", "message": Failure::from(error).message() }),
+        };
+        let _ = lines.send(last);
+    });
+    let stream = futures_util::stream::unfold((waiting, work), async |(mut waiting, work)| {
+        let line = waiting.recv().await?;
+        Some((Ok::<_, Infallible>(format!("{line}\n")), (waiting, work)))
+    });
+    ([(CONTENT_TYPE, "application/x-ndjson")], Body::from_stream(stream)).into_response()
+}
+
+/// The chat box is open. A program that has to start can do so now.
+async fn prepare(State(app): State<App>) -> StatusCode {
+    tokio::spawn(async move { app.library.prepare_model().await });
+    StatusCode::NO_CONTENT
 }
 
 #[derive(Deserialize)]

@@ -6,7 +6,9 @@ use std::process::ExitCode;
 use cerebri_core::Library;
 use cerebri_server::client::{self, OWN};
 use cerebri_server::hepatis::{self, Outcome};
-use cerebri_server::{Options, PORT, Service, default_data, default_library, link_file, mcp};
+use cerebri_server::{
+    Options, PORT, Service, admit, default_data, default_library, link_file, mcp,
+};
 use clap::{Parser, Subcommand};
 use reqwest::Method;
 
@@ -158,7 +160,10 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             show(service.json(service.request(Method::GET, &path)).await?);
             Ok(())
         }
-        Command::Mcp { agent } => mcp::run(service(&agent)?).await.map_err(|e| e.to_string()),
+        Command::Mcp { agent } => {
+            admit(&library, &data, &agent).await.map_err(text)?;
+            mcp::run(service(&agent)?).await.map_err(|e| e.to_string())
+        }
         Command::Import { file } => {
             let source = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
             let library = Library::open_index_only(&library, &data).await.map_err(text)?;

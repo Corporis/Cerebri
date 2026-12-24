@@ -1,7 +1,7 @@
 // The service's own interface routes. Cookies sign the browser in.
 
 export type Kind = "image" | "link" | "text" | "pdf" | "file";
-export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "caption" | "url" | "file_name" | "color";
+export type Place = "title" | "note" | "tags" | "body" | "text_in_image" | "caption" | "url" | "file_name" | "source" | "color";
 export type State = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
 
 export interface Stage {
@@ -113,7 +113,7 @@ export interface AgentSettings {
   address: string | null;
   monthly_limit: number | null;
   paused: boolean;
-  every_capture: boolean;
+  only_chosen: boolean;
   images_since_ms: number | null;
 }
 
@@ -163,11 +163,19 @@ export class Refused extends Error {
   }
 }
 
-export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** What to tell about anything thrown. Only a `Refused` was written for people. */
+export function problemOf(e: unknown): string {
+  if (e instanceof Refused) return e.message;
+  console.error(e);
+  return `This window ran into a mistake of its own. Close it, open it again and try once more. (${e instanceof Error ? e.message : String(e)})`;
+}
+
+async function ask(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`/app${path}`, {
       method,
+      signal,
       ...(body instanceof FormData || typeof body === "string"
         ? { body }
         : body !== undefined && {
@@ -176,13 +184,35 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
           }),
     });
   } catch {
-    throw new Refused("offline", "Cerebri is not running.");
+    throw new Refused("offline", "Cerebri does not answer. Quit and open it again.");
   }
   if (!response.ok) {
     const answer = await response.json().catch(() => null);
-    throw new Refused(answer?.error?.code ?? "unknown", answer?.error?.message ?? "Something went wrong.", answer?.error?.item_id);
+    throw new Refused(answer?.error?.code ?? "unknown", answer?.error?.message ?? `Cerebri answered with error ${response.status} and no reason. Quit and open it again.`, answer?.error?.item_id);
   }
+  return response;
+}
+
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await ask(method, path, body);
   return response.status === 204 ? (undefined as T) : response.json();
+}
+
+/** Reads an answer that comes line by line, each a JSON object. */
+export async function callLines<T>(path: string, body: unknown, signal: AbortSignal, each: (line: T) => void) {
+  const response = await ask("POST", path, body, signal);
+  if (!response.body) return;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let rest = "";
+  for (;;) {
+    const { done, value } = await reader.read().catch(() => {
+      throw new Refused("offline", "The connection to Cerebri was lost before it finished. Quit and open it again if this happens twice.");
+    });
+    if (done) return;
+    const lines = (rest + value).split("\n");
+    rest = lines.pop() ?? "";
+    for (const line of lines) if (line) each(JSON.parse(line) as T);
+  }
 }
 
 export const get = <T>(path: string) => call<T>("GET", path);

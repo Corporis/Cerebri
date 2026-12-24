@@ -18,6 +18,8 @@ security-framework = "3"
 
 [dev-dependencies]
 axum = "0.8"
+futures-util = { version = "0.3", default-features = false }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

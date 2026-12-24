@@ -260,7 +260,7 @@ export function Detail(props: {
         ) : item.sheets.length ? (
           <PdfReader item={item} {...marking} />
         ) : (
-          <article className="min-w-0 flex-1 overflow-y-auto px-8 py-10">
+          <article className="min-w-0 flex-1 overflow-y-auto px-8 pt-10 pb-24">
             <div className="mx-auto max-w-[66ch]">
               {item.kind !== "text" && item.text && <h1 className="mb-4 text-[26px] leading-8 font-semibold text-balance">{item.title}</h1>}
               {item.kind === "link" && item.has_thumbnail && (

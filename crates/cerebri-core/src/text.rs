@@ -114,6 +114,104 @@ pub fn prepare(source: &str) -> String {
     out
 }
 
+/// Words that say how something is asked, not about what.
+const ASKING: [&str; 40] = [
+    "a", "about", "an", "and", "are", "can", "did", "do", "does", "find", "for", "from", "have",
+    "how", "i", "in", "is", "it", "me", "my", "of", "on", "or", "show", "that", "the", "this",
+    "to", "was", "were", "what", "when", "where", "which", "who", "why", "with", "you", "not",
+    "no",
+];
+const ASKING_PAIRS: &str = "的了吗呢吧么什怎哪这那是我你他她它在有和与就都也把被给个些谁几请";
+
+/// What a question may be about, in the language of the search field: any of
+/// its words. A guess, good enough to rank by.
+pub fn any_word(question: &str, most: usize) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for token in split(question, true) {
+        let pair = token.text.chars().all(|c| class(c) == Class::Pairs);
+        let empty = if pair {
+            token.text.chars().count() < 2 || token.text.contains(|c| ASKING_PAIRS.contains(c))
+        } else {
+            ASKING.contains(&token.text.as_str())
+        };
+        if !empty && !words.contains(&token.text) {
+            words.push(token.text);
+        }
+    }
+    words.truncate(most);
+    // Quoted, so that "and" or "or" in a question is never an operator.
+    words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(" OR ")
+}
+
+/// The words of a question that say what it is about, with their places: whole
+/// English words, and runs of Chinese between the small words.
+pub fn content_words(question: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let small = |c: char| ASKING_PAIRS.contains(c);
+    let same =
+        |a: char, b: char| class(a) == class(b) || [a, b].iter().all(|c| c.is_ascii_alphanumeric());
+    let mut run: Option<(usize, String)> = None;
+    for (at, c) in question.char_indices() {
+        let part = matches!(class(c), Class::Pairs | Class::Letter | Class::Digit) && !small(c);
+        match &mut run {
+            Some((_, word)) if part && same(word.chars().next_back().unwrap_or(c), c) => {
+                word.push(c);
+            }
+            _ => {
+                out.extend(run.take());
+                run = part.then(|| (at, c.to_string()));
+            }
+        }
+    }
+    out.extend(run);
+    out.retain(|(_, word)| word.chars().count() > 1 && !ASKING.contains(&word.as_str()));
+    out
+}
+
+/// The parts of a long text that say most about the query, in their order.
+/// The beginning is always among them.
+pub fn passages(source: &str, query: &Query, most: usize) -> String {
+    const PART: usize = 300;
+    let source = source.trim();
+    if source.chars().count() <= most {
+        return source.to_owned();
+    }
+    let mut parts: Vec<String> = vec![String::new()];
+    let mut size = 0;
+    for word in source.split_inclusive(char::is_whitespace) {
+        // A run without spaces, such as Chinese, is cut anywhere.
+        for piece in word.chars().collect::<Vec<_>>().chunks(PART) {
+            if size > 0 && size + piece.len() > PART {
+                parts.push(String::new());
+                size = 0;
+            }
+            parts.last_mut().expect("never empty").extend(piece);
+            size += piece.len();
+        }
+    }
+    let mut ranked: Vec<(usize, usize)> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, part)| {
+            let tokens = split(part, false);
+            (query.terms.iter().filter(|t| t.find(&tokens).is_some()).count(), i)
+        })
+        .collect();
+    ranked[0].0 = usize::MAX;
+    ranked.sort_by_key(|(score, i)| (std::cmp::Reverse(*score), *i));
+    let mut chosen: Vec<usize> =
+        ranked.iter().take((most / PART).max(1)).map(|(_, i)| *i).collect();
+    chosen.sort_unstable();
+    let mut out = String::new();
+    for (n, i) in chosen.iter().enumerate() {
+        if n > 0 && chosen[n - 1] + 1 != *i {
+            out.push_str("… ");
+        }
+        out.push_str(&parts[*i]);
+    }
+    out.trim().chars().take(most).collect()
+}
+
 /// One word of a query: tokens that must follow each other.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Term {
@@ -241,6 +339,19 @@ mod tests {
         assert_eq!(at("6.0"), Some("6.0"));
         assert_eq!(at("fra"), Some("Frame"));
         assert_eq!(at("间时"), None);
+    }
+
+    #[test]
+    fn a_long_text_gives_its_parts_about_the_query() {
+        let filler = "nothing of note here ".repeat(60);
+        let text = format!("Report. {filler} throughput is 42 GB/s {filler} 结论很好 {filler}");
+        let found = passages(&text, &Query::parse("throughput 结论"), 1200);
+        assert!(found.starts_with("Report.") && found.contains("42 GB/s"), "{found}");
+        assert!(found.contains("结论很好") && found.contains('…'));
+        assert!(found.chars().count() <= 1200);
+        assert_eq!(passages(" short ", &Query::default(), 100), "short");
+        let chinese = "汉".repeat(1000) + "目标";
+        assert!(passages(&chinese, &Query::parse("目标"), 600).contains("目标"));
     }
 
     #[test]

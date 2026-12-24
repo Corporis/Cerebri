@@ -73,7 +73,7 @@ pub fn connect(settings: &Settings) -> Result<Option<Arc<dyn Model>>, String> {
     let provider = Provider::from_id(id).ok_or("This provider is not known.")?;
     let model = settings.model.clone().filter(|m| !m.trim().is_empty());
     Ok(Some(match provider {
-        Provider::Codex => Arc::new(codex::Codex { model }),
+        Provider::Codex => Arc::new(codex::Codex::new(model)),
         Provider::ClaudeCode => Arc::new(claude_code::ClaudeCode { model }),
         Provider::Anthropic => Arc::new(http::Anthropic::new(model, key(provider)?)),
         Provider::OpenAi => Arc::new(http::Compatible::open_ai(model, key(provider)?)),
@@ -86,6 +86,29 @@ pub fn connect(settings: &Settings) -> Result<Option<Arc<dyn Model>>, String> {
 
 fn key(provider: Provider) -> Result<String, String> {
     keys::read(provider).ok_or_else(|| "The API key is missing from the Keychain.".into())
+}
+
+/// What Codex or Claude Code says is wrong, and what helps if that is known.
+fn says(name: &str, sign_in: &str, why: Option<&str>) -> Failure {
+    let why = why.unwrap_or_default().trim();
+    let known = why.to_lowercase();
+    let signed_out = ["401", "unauthorized", "not logged in", "log in", "/login", "sign in"];
+    later(if signed_out.iter().any(|sign| known.contains(sign)) {
+        format!(
+            "{name} is not signed in. Run \u{201c}{sign_in}\u{201d} in Terminal, then try again."
+        )
+    } else if why.is_empty() {
+        format!("{name} stopped without an answer and gave no reason. Try again.")
+    } else {
+        let why: String = why.chars().take(300).collect();
+        format!("{name} could not answer. It says: {why}")
+    })
+}
+
+fn not_installed(name: &str) -> Failure {
+    Failure::Never(format!(
+        "{name} is not installed on this Mac. Install it, or choose another model in Settings."
+    ))
 }
 
 fn later(why: impl std::fmt::Display) -> Failure {
@@ -118,5 +141,27 @@ fn read_json(text: &str) -> Result<Value, Failure> {
     let inner = text.find('{').zip(text.rfind('}')).filter(|(a, b)| a < b);
     inner
         .and_then(|(a, b)| serde_json::from_str(&text[a..=b]).ok())
-        .ok_or_else(|| later("The model's answer was not in the form asked for."))
+        .ok_or_else(|| later("The model did not answer in the form Cerebri asked for. Try again, or choose another model in Settings."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(failure: Failure) -> String {
+        match failure {
+            Failure::Later(why) | Failure::Never(why) => why,
+        }
+    }
+
+    #[test]
+    fn a_program_that_fails_says_what_helps() {
+        let codex = |why| told(says("Codex", "codex login", why));
+        for signed_out in ["unexpected status 401 Unauthorized", "Not logged in"] {
+            assert!(codex(Some(signed_out)).contains("codex login"), "{signed_out}");
+        }
+        let limit = "You've hit your usage limit. Try again at 3 PM.";
+        assert!(codex(Some(limit)).ends_with(limit));
+        assert!(codex(None).contains("gave no reason"));
+    }
 }

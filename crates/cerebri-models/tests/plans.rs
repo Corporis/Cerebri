@@ -17,6 +17,7 @@ async fn ask(provider: &str) {
             "type": "object", "additionalProperties": false, "required": ["caption", "ran_a_command"],
             "properties": { "caption": { "type": "string" }, "ran_a_command": { "type": "boolean" } },
         }),
+        live: None,
     };
     let answer = model.ask(question).await.unwrap();
     println!("{provider}: {answer:?}");

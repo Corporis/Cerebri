@@ -15,12 +15,23 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { type Card, call, get, localDay, type Overview, type Stage, type State, thumbnailUrl, type Token } from "./api";
 import { Masonry, PickCard, Tile, useCardList } from "./grid";
+import { menuFor } from "./item-menu";
 import { AgentSection } from "./agents";
 import { TagSection, TransferSection } from "./organize";
 import { ZoteroSection } from "./sources";
 import { Button, clock, cx, dayName, Empty, Group, IconButton, Marked, origin, PLACES, Setting, useNotice } from "./parts";
 
-export type Filters = { kind?: string; from?: string; tag?: string; client?: string; folder?: string; color?: string };
+/** The items an answer rests on, and the question. */
+export type Related = { ids: string; about: string };
+export type Filters = {
+  kind?: string;
+  from?: string;
+  tag?: string;
+  client?: string;
+  folder?: string;
+  color?: string;
+  related?: Related;
+};
 
 type Found = { items: Card[]; next: number | null };
 
@@ -93,7 +104,7 @@ export function TrashView() {
   return (
     <ul className="p-3.5">
       {query.cards.map((card) => (
-        <li key={card.id} className="flex items-center gap-3 border-b border-line py-2">
+        <li key={card.id} {...menuFor(card)} className="flex items-center gap-3 border-b border-line py-2">
           <Small card={card} />
           <div className="min-w-0 flex-1">
             <p className="truncate font-medium">{card.title}</p>
@@ -261,7 +272,8 @@ export function SearchView(props: {
   collect: (query: string) => void;
 }) {
   const { q, filters, setFilters } = props;
-  const query = useItems({ q, ...filters });
+  const { related, ...plain } = filters;
+  const query = useItems({ q, ...plain, ids: related?.ids });
   const activate = useCardList(query.isPlaceholderData ? [] : query.cards, props.open);
   const tags = useQuery({ queryKey: ["tags"], queryFn: () => get<{ name: string; count: number }[]>("/tags") });
   const clients = useQuery({ queryKey: ["clients"], queryFn: () => get<string[]>("/clients") });
@@ -324,6 +336,17 @@ export function SearchView(props: {
             set={(v) => set({ folder: v || undefined })}
           />
         )}
+        {related && (
+          <button
+            type="button"
+            aria-label={`Stop showing only what is related to “${related.about}”`}
+            onClick={() => set({ related: undefined })}
+            className="flex h-6 min-w-0 max-w-80 items-center gap-1.5 rounded-md bg-accent-soft px-2 text-note text-accent"
+          >
+            <span className="truncate">Related to “{related.about}”</span>
+            <X size={12} className="shrink-0" />
+          </button>
+        )}
         {filters.color && (
           <button
             type="button"
@@ -337,7 +360,7 @@ export function SearchView(props: {
           </button>
         )}
         <span className="flex-1" />
-        {asQuery && !filters.folder && (
+        {asQuery && !filters.folder && !related && (
           <button type="button" className="h-6 px-1 text-note text-accent" onClick={() => props.collect(asQuery)}>
             Save as Collection…
           </button>
@@ -346,7 +369,7 @@ export function SearchView(props: {
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {none && <Empty title="Nothing found">Try fewer or shorter words, or fewer filters.</Empty>}
         {query.cards.map((card) => (
-          <div key={card.id} className="flex items-center gap-2 pl-2">
+          <div key={card.id} {...menuFor(card)} className="flex items-center gap-2 pl-2">
             <PickCard card={card} />
             <button
               type="button"
@@ -466,6 +489,7 @@ export function InboxView({ open }: { open: (id: string) => void }) {
               return (
                 <li
                   key={card.id}
+                  {...menuFor(card)}
                   className={cx(
                     "flex items-center gap-3 border-b border-line px-2 py-2",
                     has(card, "failed") && "rounded-md border-transparent bg-bad-soft",
@@ -557,7 +581,7 @@ export function SettingsView({ overview }: { overview?: Overview }) {
   const used = (t: Token) => (t.last_used_at ? `Last used ${dayName(localDay(new Date(t.last_used_at)))}` : "Never used");
   return (
     <div className="mx-auto max-w-150 p-6">
-      <AgentSection waiting={overview?.for_agents ?? 0} changed={changed} />
+      <AgentSection waiting={overview?.for_agents ?? 0} />
       <details>
       <summary className="cursor-pointer py-3">Developer API</summary>
       <Group title="Local service" note="Only apps on this Mac can connect.">

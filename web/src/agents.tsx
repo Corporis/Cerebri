@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, LoaderCircle, Sparkles, WandSparkles, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Check, LoaderCircle, Sparkles, WandSparkles, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   type Agents,
@@ -14,7 +14,7 @@ import {
 } from "./api";
 import { Button, cx, dayName, Group, IconButton, Setting, Switch, useNotice } from "./parts";
 
-const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: () => get<Agents>("/agents") });
+export const useAgents = () => useQuery({ queryKey: ["agents"], queryFn: () => get<Agents>("/agents") });
 
 function useAct<T>(run: (what: T) => Promise<unknown>, done?: () => void) {
   const client = useQueryClient();
@@ -27,7 +27,7 @@ function useAct<T>(run: (what: T) => Promise<unknown>, done?: () => void) {
   });
 }
 
-const NAMES: Record<string, string> = {
+export const NAMES: Record<string, string> = {
   codex: "Codex",
   claude_code: "Claude Code",
   anthropic: "Claude API",
@@ -172,29 +172,6 @@ export function ApprovalDialog() {
 
 /* --- Settings ------------------------------------------------------------- */
 
-function Command({ text, children }: { text: string; children?: ReactNode }) {
-  const notice = useNotice();
-  return (
-    <div className="space-y-1 py-2.5 text-note">
-      <div className="flex items-start gap-2">
-        <code className="min-w-0 flex-1 rounded-md bg-field px-2 py-1.5 font-mono break-all select-all">{text}</code>
-        <IconButton
-          label="Copy the command"
-          onClick={() =>
-            navigator.clipboard.writeText(text).then(
-              () => notice({ text: "Command copied" }),
-              (e: Error) => notice({ text: e.message, bad: true }),
-            )
-          }
-        >
-          <Copy size={14} />
-        </IconButton>
-      </div>
-      <p className="text-quiet">{children}</p>
-    </div>
-  );
-}
-
 function KeyForm({ provider, save }: { provider: string; save: (what: { provider: string; key: string }) => void }) {
   const [key, setKey] = useState("");
   return (
@@ -286,10 +263,9 @@ function AccessLog() {
   );
 }
 
-export function AgentSection({ waiting, changed }: { waiting: number; changed: () => void }) {
+export function AgentSection({ waiting }: { waiting: number }) {
   const agents = useAgents();
   const folders = useQuery({ queryKey: ["folders"], queryFn: () => get<string[]>("/folders") });
-  const [commands, setCommands] = useState<Record<string, string>>({});
   const settings = agents.data?.settings;
   const change = useAct((next: Partial<AgentSettings>) => call("PUT", "/agents", { ...settings, ...next }));
   const saveKey = useAct((what: { provider: string; key: string }) =>
@@ -297,10 +273,6 @@ export function AgentSection({ waiting, changed }: { waiting: number; changed: (
   );
   const removeKey = useAct((provider: string) => call("DELETE", `/agents/key/${provider}`));
   const keep = useAct((what: { path: string; private: boolean }) => call("PUT", "/private-folders", what));
-  const connect = useAct(async (agent: string) => {
-    const made = await call<{ command: string }>("POST", `/agents/connect/${agent}`);
-    setCommands((all) => ({ ...all, [agent]: made.command }));
-  }, changed);
   if (!agents.data || !settings) return null;
   const { providers, usage, private_folders } = agents.data;
   const provider = (id: string) => providers.find((p) => p.id === id);
@@ -333,28 +305,15 @@ export function AgentSection({ waiting, changed }: { waiting: number; changed: (
       >
         <Setting
           name="Codex"
-          detail={provider("codex")?.why_not ?? "Describes images by itself, on your ChatGPT plan, with the small model Luna"}
+          detail={provider("codex")?.why_not ?? "Describes images and answers questions about your library, on your ChatGPT plan"}
         >
           {use("codex")}
         </Setting>
         {provider("claude_code")?.ready && (
-          <Setting name="Claude Code" detail="Describes images by itself, on your Claude plan, with Haiku">
+          <Setting name="Claude Code" detail="Describes images and answers questions about your library, on your Claude plan">
             {use("claude_code")}
           </Setting>
         )}
-        <Setting name="Plugin for Claude Code" detail="Find and organize from inside Claude Code, on your Claude plan">
-          <Button onClick={() => connect.mutate("claude-code")}>Connect</Button>
-        </Setting>
-        {commands["claude-code"] && (
-          <Command text={commands["claude-code"]}>
-            Run this in a terminal. Then type <code className="font-mono">/loop 15m /cerebri:organize-captures</code> in Claude
-            Code to describe new captures in the background.
-          </Command>
-        )}
-        <Setting name="Plugin for Codex" detail="Find and organize from inside Codex">
-          <Button onClick={() => connect.mutate("codex")}>Connect</Button>
-        </Setting>
-        {commands.codex && <Command text={commands.codex}>Run this in a terminal, then start Codex again.</Command>}
       </Group>
 
       <Group
@@ -383,7 +342,7 @@ export function AgentSection({ waiting, changed }: { waiting: number; changed: (
           />
           {use("local")}
         </Setting>
-        <Setting name="Monthly limit" detail="Cerebri stops asking models after this many images or sentences">
+        <Setting name="Monthly limit" detail="Your own brake, off when empty: Cerebri asks no more than this many times a month. A chat message is one or two, and one more for each image it has to look at first">
           <Field
             label="Monthly limit"
             placeholder="No limit"
@@ -400,21 +359,21 @@ export function AgentSection({ waiting, changed }: { waiting: number; changed: (
           <Button onClick={() => change.mutate({ paused: !settings.paused })}>{settings.paused ? "Resume" : "Pause"}</Button>
         </Setting>
         <Setting
-          name="Describe every capture"
-          detail="Off: only what you save on purpose, with the bookmark button or ⌘D in Oculi"
+          name="Describe every image"
+          detail="Every image of your library goes to the model above once, so that you can ask about what it shows. Off: only what you save on purpose, with the bookmark button or ⌘D in Oculi"
         >
           <Switch
-            label="Describe every capture"
-            on={settings.every_capture}
-            set={(every_capture) => change.mutate({ every_capture })}
+            label="Describe every image"
+            on={!settings.only_chosen}
+            set={(on) => change.mutate({ only_chosen: !on })}
           />
         </Setting>
         <Setting
-          name="Let plugins see new captures"
+          name="Let agents see new captures"
           detail="Off: they get the recognised text only. Images saved before you turn this on stay closed."
         >
           <Switch
-            label="Let plugins see new captures"
+            label="Let agents see new captures"
             on={settings.images_since_ms != null}
             set={(on) => change.mutate({ images_since_ms: on ? Date.now() : null })}
           />

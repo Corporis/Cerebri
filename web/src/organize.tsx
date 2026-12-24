@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, EyeOff, FolderPlus, Tag, Trash2, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import { type Card, type Collection, call, get, type Highlight } from "./api";
+import { type Card, type Collection, call, get, type Highlight, problemOf } from "./api";
 import { Masonry, useCardList, useSelection } from "./grid";
 import { Button, Empty, Group, IconButton, origin, Setting, useNotice } from "./parts";
 import { More, useItems } from "./views";
@@ -28,7 +28,7 @@ export function CollectionDialog(props: { old?: Collection; query?: string; clos
       client.invalidateQueries();
       props.close();
     } catch (e) {
-      setProblem(e instanceof Error ? e.message : "Something went wrong.");
+      setProblem(problemOf(e));
     }
   };
   return (
@@ -176,40 +176,45 @@ export const Ink = ({ color }: { color: Highlight["color"] }) => (
   />
 );
 
-/** What can be done with everything that is selected. */
-export function BulkBar({ view, collection }: { view: string; collection?: string }) {
-  const { ids, clear } = useSelection();
+/** Acts on `ids` together; `done` runs once it worked. */
+export function useBulk(ids: string[], done?: () => void) {
   const client = useQueryClient();
   const notice = useNotice();
-  const collections = useCollections();
-  const [tagging, setTagging] = useState<string | null>(null);
-  const [making, setMaking] = useState(false);
   const moving = useRef(false);
   const act = async (action: unknown, said: string, undo?: () => Promise<unknown>) => {
     const bad = (e: Error) => notice({ text: e.message, bad: true });
     try {
-      await call("POST", "/bulk", { ids: [...ids], action });
+      await call("POST", "/bulk", { ids, action });
     } catch (e) {
       return bad(e as Error);
     }
     const again = () => client.invalidateQueries();
-    clear();
+    done?.();
     again();
     notice({ text: said, action: undo && { label: "Undo", run: () => void undo().then(again, bad) } });
   };
-  const n = `${ids.size} ${ids.size === 1 ? "item" : "items"}`;
+  const n = `${ids.length} ${ids.length === 1 ? "item" : "items"}`;
   const trash = async () => {
-    if (moving.current || !ids.size) return;
+    if (moving.current || !ids.length) return;
     moving.current = true;
-    const all = [...ids];
     try {
       await act("trash", `${n} moved to the Trash`, async () => {
-        for (const id of all) await call("POST", `/items/${id}/restore`);
+        for (const id of ids) await call("POST", `/items/${id}/restore`);
       });
     } finally {
       moving.current = false;
     }
   };
+  return { act, trash, n };
+}
+
+/** What can be done with everything that is selected. */
+export function BulkBar({ view, collection }: { view: string; collection?: string }) {
+  const { ids, clear } = useSelection();
+  const { act, trash, n } = useBulk([...ids], clear);
+  const collections = useCollections();
+  const [tagging, setTagging] = useState<string | null>(null);
+  const [making, setMaking] = useState(false);
   const onDelete = useEffectEvent((e: KeyboardEvent) => {
     if (!ids.size || e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.shiftKey) return;
     if (e.key !== "Backspace" && e.key !== "Delete") return;

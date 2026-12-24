@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 use crate::app::App;
 
+mod chat;
 mod hepatis;
 
 const MIXED: &[u8] = include_bytes!("../../cerebri-ocr/tests/mixed.png");
@@ -745,10 +746,36 @@ impl Service {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_adds_cerebri_itself_is_let_in_until_it_is_revoked() {
+    let folder = TempDir::new().unwrap();
+    let service = start(folder.path()).await;
+    let (files, data) = (folder.path().join("files"), folder.path().join("data"));
+    let port = service.base.rsplit(':').next().unwrap().parse().unwrap();
+    let come = async || {
+        crate::agents::admit(&files, &data, "codex").await.unwrap();
+        let codex = crate::client::Service::new(&data, port, "codex").unwrap();
+        codex.search("anything", 1).await.is_ok()
+    };
+    let agents = async || {
+        let all = service.library.tokens().await.unwrap();
+        all.into_iter().filter(|t| t.name == "Codex").collect::<Vec<_>>()
+    };
+    assert!(agents().await.is_empty());
+    assert!(come().await);
+    assert!(come().await);
+    let made = agents().await;
+    assert_eq!(made.len(), 1, "the same token the second time");
+    service.library.revoke_token(&made[0].id).await.unwrap();
+    assert!(!come().await, "it does not let itself in again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_agent_works_through_the_queue_without_touching_what_the_user_wrote() {
     let folder = TempDir::new().unwrap();
     let service = start(folder.path()).await;
     let writer = service.token(&[Scope::ItemsWrite]).await;
+    let only_chosen = cerebri_core::Settings { only_chosen: true, ..Default::default() };
+    service.library.set_settings(&only_chosen).await.unwrap();
     // Before any agent is connected nothing is queued for one.
     service.send(&writer, &capture("before-agents", EVENING), Some(MIXED)).await;
     let agent = service.token(&AGENT).await;

@@ -14,7 +14,7 @@ tab it showed, the types on the pasteboard. So the client records it then.
 
 | Part | Records |
 |---|---|
-| Oculi (screenshots) | app and title of the window under the selection; a browser's address through its scripting, only if that tab is the window captured; a reader's file and page through its scripting |
+| Oculi (screenshots) | the app under the selection; for a browser the address of the page in the window captured, through its scripting, and no title; for any other app the window's title; a reader's file and page through its scripting |
 | Hepatis (clipboard history) | the source the copying app put on the pasteboard: Chromium's source URL, a Safari web archive's main address; the app in front at the copy, and when it was copied |
 | Browser extension (EXT-001) | the address and the words taken with their surroundings |
 | Zotero | the PDF on disk, the page and the words; everything else Zotero knows in `extra` |

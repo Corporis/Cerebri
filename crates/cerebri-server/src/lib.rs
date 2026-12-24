@@ -20,6 +20,7 @@ use cerebri_core::Library;
 use cerebri_core::page::Fetcher;
 use tokio::net::TcpListener;
 
+pub use agents::admit;
 pub use app::{App, link_file};
 
 pub const PORT: u16 = 4690;

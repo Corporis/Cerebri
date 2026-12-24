@@ -11,12 +11,12 @@ use cerebri_core::{Answer, Asking, Model, Question};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
-use crate::{later, output, program};
+use crate::{later, not_installed, output, program, says};
 
 /// Off unless this is set. Anthropic forbids third-party apps to route requests
 /// through plan credentials for their users, and allows people to use their own
 /// sign-in in Claude Code; which applies here is not settled (spec/indexing.md).
-/// The plugin does the same work from inside Claude Code without the question.
+/// The skills do the same work from inside Claude Code without the question.
 pub const CLAUDE_CODE_SWITCH: &str = "CEREBRI_RUN_CLAUDE_CODE";
 
 pub struct ClaudeCode {
@@ -25,7 +25,7 @@ pub struct ClaudeCode {
 
 pub async fn ready() -> Result<(), &'static str> {
     if std::env::var_os(CLAUDE_CODE_SWITCH).is_none() {
-        return Err("Use the plugin in Claude Code");
+        return Err("Off: see CEREBRI_RUN_CLAUDE_CODE");
     }
     if program("claude").is_none() {
         return Err("Claude Code is not installed");
@@ -43,7 +43,9 @@ impl Model for ClaudeCode {
             ready().await.map_err(later)?;
             match tokio::time::timeout(Duration::from_secs(180), self.run(question)).await {
                 Ok(done) => done,
-                Err(_) => Err(later("Claude Code did not answer in time.")),
+                Err(_) => Err(later(
+                    "Claude Code took longer than 3 minutes, so Cerebri stopped waiting. Try again.",
+                )),
             }
         })
     }
@@ -60,8 +62,7 @@ impl ClaudeCode {
         }
         content.push(json!({ "type": "text", "text": question.text }));
         let message = json!({ "type": "user", "message": { "role": "user", "content": content } });
-        let claude =
-            program("claude").ok_or(Failure::Never("Claude Code is not installed.".into()))?;
+        let claude = program("claude").ok_or(not_installed("Claude Code"))?;
         let mut child = tokio::process::Command::new(claude)
             .args(["-p", "--model", self.model.as_deref().unwrap_or("haiku")])
             .args(["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
@@ -84,10 +85,9 @@ impl ClaudeCode {
         let done = child.wait_with_output().await.map_err(later)?;
         let text = String::from_utf8_lossy(&done.stdout);
         let last = text.lines().rev().find_map(|l| serde_json::from_str::<Value>(l).ok());
-        let mut last = last.ok_or_else(|| later("Claude Code gave no answer."))?;
+        let mut last = last.ok_or_else(|| says("Claude Code", "claude", None))?;
         if last["subtype"] != "success" || last["is_error"] == true {
-            let why = last["result"].as_str().unwrap_or("no answer");
-            return Err(later(format!("Claude Code: {why}")));
+            return Err(says("Claude Code", "claude", last["result"].as_str()));
         }
         let count = |name: &str| last["usage"][name].as_i64().unwrap_or(0);
         let tokens_in = count("input_tokens")

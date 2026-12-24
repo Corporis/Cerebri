@@ -23,6 +23,11 @@ impl Failure {
         Failure { status, code, message: message.into(), retry: false, id: None }
     }
 
+    /// For a response that has already begun.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     pub fn invalid(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "invalid_request", message)
     }
@@ -55,9 +60,21 @@ impl Failure {
         Failure { id: Some(id.into()), ..Self::new(StatusCode::CONFLICT, "already_saved", message) }
     }
 
-    fn internal(error: &dyn std::fmt::Display) -> Self {
+    fn internal(error: &Error) -> Self {
         tracing::error!(%error, "request failed");
-        let message = "Something went wrong in Cerebri.";
+        let message = match error {
+            Error::Io(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                "macOS does not let Cerebri use a file in its library. Allow it in System \
+                 Settings, under Privacy & Security, Files & Folders."
+                    .to_owned()
+            }
+            Error::Io(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                "A file of the library is missing. It may have been moved or deleted in Finder."
+                    .to_owned()
+            }
+            Error::Io(e) => format!("Cerebri could not read or write a file of its library: {e}."),
+            other => format!("Cerebri could not read or write its database: {other}."),
+        };
         let status = StatusCode::INTERNAL_SERVER_ERROR;
         Failure { retry: true, ..Self::new(status, "internal", message) }
     }

@@ -8,12 +8,13 @@ lose one.
 | Capture in Oculi | Saved | Text read on this Mac | Sent to a model |
 |---|---|---|---|
 | Cancelled with Esc | no | no | no |
-| Finished (copied, saved or pinned), automatic saving on | yes | yes | no |
+| Finished (copied, saved or pinned), automatic saving on | yes | yes | yes, if a provider is on |
 | Saved on purpose (⌘D or the bookmark button) | yes | yes | yes, if a provider is on |
 
-So not every passing screenshot goes to a model. In Cerebri, any item can be sent
-later by selecting it. A setting extends the last column to every capture; it is
-off. Oculi marks the difference with `source.intent`: `automatic` or `explicit`.
+Decided 2026-12-24: every image is described, also those saved before, because questions
+are answered from the index. "Describe every image" in Settings turns that off; then only
+what was saved on purpose goes to a model, and any item can be sent by selecting it. Oculi
+marks the difference with `source.intent`: `automatic` or `explicit`.
 
 ## Stages
 
@@ -57,8 +58,9 @@ Seven groups, stored apart. Nothing in a lower group overwrites a higher one.
 | Search | text embeddings, image embeddings if used, related items |
 | Processing | stage, provider, model, schema version, prompt version, duration, status |
 
-The title shown is the user's, else the AI title, else `Capture 21:30`. Device,
-application, window title and URL are sent only if the user turned them on.
+The title shown is the user's, else the AI title, else `Capture 21:30`. Application and
+window title go to the model with the image, and are searched as `source`: often they are
+the only words about a figure. Device and URL are not sent with it.
 
 ### AI result, schema version 1
 
@@ -172,7 +174,7 @@ Routine understanding of a new image uses the light vision provider.
 
 | Part | How | Phase |
 |---|---|---|
-| Full text | FTS5 with prepared Chinese (architecture.md) | B |
+| Full text | FTS5 with prepared Chinese (architecture.md), with where an item was saved from | B |
 | Filters | kind, date, source, folder, tag, content type | B |
 | Colour | distance in OKLab to the stored dominant colours | B |
 | Near-identical images | distance between perceptual hashes | B |

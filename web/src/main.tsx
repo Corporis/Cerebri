@@ -20,12 +20,15 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } f
 import { createRoot } from "react-dom/client";
 
 import "./style.css";
-import { type Adding, add, call, fromText, get, localDay, type Overview, pastedFrom, type PastedFrom, Refused } from "./api";
+import { type Adding, add, call, fromText, get, localDay, type Overview, pastedFrom, type PastedFrom, problemOf, Refused } from "./api";
 import { ApprovalDialog, SentenceButton } from "./agents";
+import { ChatBox } from "./chat";
 import { Detail } from "./detail";
 import { Picked } from "./grid";
+import { useItemMenu } from "./item-menu";
+import { keepKeysOutOfText } from "./keys";
 import { BulkBar, CollectionDialog, CollectionView, HighlightsView, useCollections } from "./organize";
-import { Button, busy, Empty, IconButton, NoticeHost, size, useNotice } from "./parts";
+import { Button, busy, cx, Empty, IconButton, NoticeHost, size, useNotice } from "./parts";
 import { DailyView, type Filters, InboxView, LibraryView, Row, SearchView, SettingsView, TrashView } from "./views";
 
 const VIEWS = ["library", "inbox", "daily", "highlights", "archive", "collection", "trash", "settings"] as const;
@@ -221,7 +224,7 @@ function App() {
               },
             });
           }
-          problem = e instanceof Error ? e.message : "Something went wrong.";
+          problem = problemOf(e);
         }
       }
       client.invalidateQueries();
@@ -292,6 +295,7 @@ function App() {
     go(next, id);
   };
   const open = (id: string) => go(view, day, id);
+  const { menu, onContextMenu } = useItemMenu(open);
 
   if (overview.error instanceof Refused && overview.error.code === "sign_in_needed")
     return (
@@ -307,6 +311,7 @@ function App() {
       <main className="min-h-0 flex-1 overflow-y-auto"><SettingsView overview={o} /></main>
     </div>;
 
+  const chat = view !== "settings" && view !== "trash" && !picked.size;
   const title = searching ? "Search" : view === "collection"
     ? collections.data?.find((c) => c.id === day)?.name ?? titles.collection
     : titles[view];
@@ -453,7 +458,33 @@ function App() {
           Settings
         </Row>}
       </nav>
-      <main className="col-start-2 min-h-0 min-w-0 overflow-y-auto">{body}</main>
+      <main
+        className={cx("col-start-2 row-start-2 min-h-0 min-w-0 overflow-y-auto", chat && !item && "pb-16")}
+        onContextMenu={onContextMenu}
+      >
+        {body}
+        {menu}
+      </main>
+      {/* Hidden, not gone, while items are selected: the conversation stays. */}
+      <div
+        hidden={!chat}
+        className={cx(
+          "pointer-events-none z-20 col-start-2 row-start-2 flex min-h-0 min-w-0 flex-col items-center justify-end px-4 pt-12 pb-4 [&[hidden]]:hidden",
+          // Beside the details of an item, not over them.
+          item && "lg:pr-74",
+        )}
+      >
+        <ChatBox
+          item={item}
+          related={filters.related?.ids}
+          relate={(related) => {
+            setQ("");
+            setFilters({ related });
+            if (item) go(view, day);
+          }}
+          settings={() => (window.cerebriShell ? window.ipc?.postMessage("settings") : show("settings"))}
+        />
+      </div>
 
       {!window.cerebriShell && <footer className="col-span-2 flex items-center justify-between border-t border-line bg-side px-2.5 text-small text-quiet">
         <span className="flex items-center gap-1.5">
@@ -497,6 +528,7 @@ async function start() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: true } },
   });
+  keepKeysOutOfText();
   createRoot(document.getElementById("root")!).render(
     <QueryClientProvider client={client}>
       <NoticeHost>

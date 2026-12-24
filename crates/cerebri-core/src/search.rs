@@ -47,6 +47,8 @@ pub struct Filter {
     /// A folder of the library and everything in it.
     pub folder: Option<String>,
     pub collection: Option<String>,
+    /// Only these items, such as those an answer rests on. Empty takes all.
+    pub ids: Vec<String>,
     /// For agents and other clients: without what is kept from them.
     pub shared_only: bool,
 }
@@ -62,6 +64,8 @@ pub enum MatchedIn {
     Caption,
     Url,
     FileName,
+    /// The window, application or document it was saved from.
+    Source,
     Color,
 }
 
@@ -79,7 +83,7 @@ pub struct Page {
 }
 
 /// What each column of the index holds. Also used to say where a match was.
-fn columns(item: &Item) -> [(MatchedIn, String); 8] {
+fn columns(item: &Item) -> [(MatchedIn, String); 9] {
     let join = |parts: &[&Option<String>]| {
         parts.iter().filter_map(|p| p.as_deref()).collect::<Vec<_>>().join("\n")
     };
@@ -95,6 +99,10 @@ fn columns(item: &Item) -> [(MatchedIn, String); 8] {
         (MatchedIn::Url, join(&[&item.url])),
         (MatchedIn::FileName, item.file_name().unwrap_or("").to_owned()),
         (MatchedIn::Caption, join(&[&item.ai_title, &item.ai_caption, &item.ai_words])),
+        (
+            MatchedIn::Source,
+            join(&[&item.window_title, &item.application, &item.document, &item.page_site]),
+        ),
     ]
 }
 
@@ -108,8 +116,9 @@ pub(crate) async fn reindex(db: &mut SqliteConnection, row: i64) -> Result<()> {
         .await?;
     sqlx::query("DELETE FROM search WHERE rowid = ?").bind(row).execute(&mut *db).await?;
     let mut insert = sqlx::query(
-        "INSERT INTO search (rowid, title, note, tags, body, text_in_image, url, file_name, ai)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO search (rowid, title, note, tags, body, text_in_image, url, file_name, ai,
+           source)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(row);
     for (_, text) in columns(&item) {
@@ -119,7 +128,42 @@ pub(crate) async fn reindex(db: &mut SqliteConnection, row: i64) -> Result<()> {
     Ok(())
 }
 
+/// How many items of one day, kind and application there are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, sqlx::FromRow)]
+pub(crate) struct Tally {
+    pub(crate) day: String,
+    pub(crate) kind: Kind,
+    pub(crate) application: Option<String>,
+    pub(crate) items: i64,
+}
+
 impl Library {
+    /// Counts what agents may see, newest day first.
+    pub(crate) async fn tally(
+        &self,
+        kind: Option<Kind>,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<Tally>> {
+        let mut sql = QueryBuilder::<Sqlite>::new(
+            "SELECT i.day, i.kind, i.application, count(*) AS items FROM items i
+             LEFT JOIN originals o ON o.item_id = i.id
+             WHERE i.trashed_at IS NULL AND NOT i.private AND NOT EXISTS (
+               SELECT 1 FROM private_folders f
+               WHERE substr(o.path, 1, length(f.path) + 1) = f.path || '/')",
+        );
+        if let Some(kind) = kind {
+            sql.push(" AND i.kind = ").push_bind(kind);
+        }
+        let days = [from.map(|d| Node::From(d.into())), to.map(|d| Node::To(d.into()))];
+        for node in days.into_iter().flatten() {
+            sql.push(" AND ");
+            node.push_sql(&mut sql);
+        }
+        sql.push(" GROUP BY i.day, i.kind, i.application ORDER BY i.day DESC, items DESC");
+        Ok(sql.build_query_as().fetch_all(&self.pool).await?)
+    }
+
     pub async fn find(&self, filter: &Filter, offset: u32, limit: u32) -> Result<Page> {
         let words = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty());
         let node = words.and_then(query::parse);
@@ -146,7 +190,7 @@ impl Library {
             // once: as a plain join SQLite asks the index again for every item.
             sql.push(
                 "WITH ranked AS MATERIALIZED (SELECT rowid AS id,
-                   bm25(search, 8.0, 5.0, 5.0, 1.0, 2.0, 1.0, 2.0, 1.5) AS rank
+                   bm25(search, 8.0, 5.0, 5.0, 1.0, 2.0, 1.0, 2.0, 1.5, 3.0) AS rank
                  FROM search WHERE search MATCH ",
             );
             sql.push_bind(fts).push(")");
@@ -191,6 +235,14 @@ impl Library {
         }
         if let Some(archived) = filter.archived {
             sql.push(" AND i.archived = ").push_bind(archived);
+        }
+        if !filter.ids.is_empty() {
+            sql.push(" AND i.uid IN (");
+            let mut each = sql.separated(", ");
+            for id in &filter.ids {
+                each.push_bind(id);
+            }
+            sql.push(")");
         }
         if let Some(folder) = &filter.folder {
             sql.push(" AND substr(o.path, 1, length(").push_bind(folder);

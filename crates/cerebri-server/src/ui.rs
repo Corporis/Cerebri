@@ -143,6 +143,8 @@ struct Finding {
     archived: Option<bool>,
     folder: Option<String>,
     collection: Option<String>,
+    /// Separated by commas.
+    ids: Option<String>,
     #[serde(default)]
     daily: bool,
     #[serde(default)]
@@ -164,6 +166,7 @@ async fn find(State(app): State<App>, Query(f): Query<Finding>) -> Reply<Json<Va
         archived: f.archived,
         folder: f.folder,
         collection: f.collection,
+        ids: f.ids.iter().flat_map(|ids| ids.split(',')).map(str::to_owned).collect(),
         daily_only: f.daily,
         trashed: f.trashed,
         ..Filter::default()

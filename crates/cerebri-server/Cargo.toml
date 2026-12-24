@@ -16,6 +16,7 @@ cerebri-core.workspace = true
 cerebri-models.workspace = true
 cerebri-ocr.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false }
 getrandom.workspace = true
 reqwest = { workspace = true, features = ["json", "multipart", "query"] }
 rust-embed = { version = "8", features = ["mime-guess"] }

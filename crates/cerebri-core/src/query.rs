@@ -2,7 +2,8 @@
 //!
 //! Words are joined by "and". `OR`, `NOT` or `-`, brackets and "a phrase" work,
 //! and so do filters: `kind:image tag:rust from:2026-12 to:2026-12-16
-//! color:#1e90ff type:ui app:oculi`. Anything that does not fit is taken as words,
+//! color:#1e90ff type:ui app:oculi`. `panic*` also finds "panicked". Anything that
+//! does not fit is taken as words,
 //! so there is no such thing as a wrong query.
 
 use sqlx::{QueryBuilder, Sqlite};
@@ -216,7 +217,14 @@ fn words(text: &str, quoted: bool) -> Option<Node> {
     let terms = if quoted {
         Term::phrase(text).into_iter().collect()
     } else {
-        text.split_whitespace().filter_map(Term::phrase).collect::<Vec<_>>()
+        let term = |word: &str| {
+            let mut term = Term::phrase(word)?;
+            if word.ends_with('*') {
+                term.leave_open();
+            }
+            Some(term)
+        };
+        text.split_whitespace().filter_map(term).collect::<Vec<_>>()
     };
     (!terms.is_empty()).then_some(Node::Words(terms))
 }
@@ -363,6 +371,12 @@ mod tests {
         let node = parse("渲染 性能 6.0 ms").unwrap();
         assert!(matches!(&node, Node::Words(terms) if terms.len() == 4));
         assert_eq!(node.wanted().to_fts().unwrap().matches(" AND ").count(), 3);
+    }
+
+    #[test]
+    fn a_star_leaves_the_end_of_a_word_open() {
+        let found = parse("(panic* OR \"cat\") x:1 \"y\"").unwrap().wanted().to_fts().unwrap();
+        assert!(found.contains("\"panic\" *") && !found.contains("\"cat\" *"), "{found}");
     }
 
     #[test]

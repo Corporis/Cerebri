@@ -2,6 +2,7 @@ import { Check, File, FileText, Globe, ScanText, Type } from "lucide-react";
 import { type MouseEvent, createContext, useContext, useLayoutEffect, useRef, useState } from "react";
 
 import { type Card, thumbnailUrl } from "./api";
+import { menuFor } from "./item-menu";
 import { clock, cx, origin } from "./parts";
 
 const ICONS = { image: ScanText, link: Globe, text: Type, pdf: FileText, file: File };
@@ -56,7 +57,7 @@ export function Tile({ card, open, even }: { card: Card; open: (e: MouseEvent, i
   const bare = card.kind === "image" && !card.own_title && !even;
   const picked = useSelection().ids.has(card.id);
   return (
-    <div className="relative">
+    <div {...menuFor(card)} className="relative">
       <button
         type="button"
         onClick={(e) => open(e, card.id)}

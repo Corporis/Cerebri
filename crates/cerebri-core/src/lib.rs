@@ -3,6 +3,7 @@
 
 mod access;
 mod agents;
+mod chat;
 mod collections;
 mod files;
 mod highlights;
@@ -32,6 +33,7 @@ use tokio::sync::Notify;
 
 pub use access::{Caller, Scope, TokenInfo};
 pub use agents::{Access, Approval, Settings, Task, Usage};
+pub use chat::{Message, Progress, Reply, Turn};
 pub use collections::{Bulk, Collection};
 pub use files::{Upload, UploadWriter, write_private};
 pub use highlights::{Highlight, Marked, NewHighlight};
@@ -44,7 +46,7 @@ pub use search::{Filter, Hit, MatchedIn, Page};
 pub use source::{Anchor, Observed, ObservedBy, Source, check as check_source};
 pub use transfer::{Backup, Exported, Imported};
 pub use understanding::{
-    Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Model, Question, Understanding,
+    Answer, Asking, CONTENT_TYPES, Described, INSTRUCTIONS, Live, Model, Question, Understanding,
 };
 pub use zotero::{LOCAL_API as ZOTERO_LOCAL_API, ZoteroSettings, ZoteroSync};
 

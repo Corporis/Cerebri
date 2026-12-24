@@ -10,6 +10,7 @@ use cerebri_server::{
 };
 mod corporis_tray;
 mod corporis_window;
+mod keys;
 mod workspace;
 
 use auto_launch::{AutoLaunchBuilder, MacOSLaunchMode};
@@ -205,6 +206,7 @@ fn run() -> Outcome<()> {
             }
         }
         menus(cx, sender.clone());
+        keys::give_to_pages();
         if !std::env::args().any(|a| a == HIDDEN) {
             let _ = sender.try_send(Request::Open);
         }

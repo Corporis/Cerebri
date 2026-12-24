@@ -282,8 +282,51 @@ impl Library {
         .bind(model_is_ready)
         .fetch_optional(&self.pool)
         .await?;
-        let Some(job) = job else { return Ok(false) };
+        let Some(job) = job else {
+            // Nothing else to do: the time to describe what never was.
+            return Ok(model_is_ready && self.queue_undescribed().await?);
+        };
+        self.carry_out(job).await?;
+        Ok(true)
+    }
+
+    /// Describes one image now, since an answer needs it. Waits if that is
+    /// already being done. One that failed before is left alone.
+    pub(crate) async fn describe_now(&self, row: i64) -> Result<()> {
+        const LOOKS: usize = 100;
+        let job: Option<Job> = sqlx::query_as(
+            "INSERT INTO jobs (item_id, stage, state, attempts, updated_ms)
+             VALUES (?, 'understanding', 'running', 1, ?)
+             ON CONFLICT (item_id, stage) DO UPDATE SET state = 'running', attempts = attempts + 1,
+               updated_ms = excluded.updated_ms WHERE state IN ('waiting', 'done')
+             RETURNING id, item_id, stage, attempts",
+        )
+        .bind(row)
+        .bind(millis(OffsetDateTime::now_utc()))
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(job) = job {
+            return self.carry_out(job).await;
+        }
+        for _ in 0..LOOKS {
+            let running: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM jobs WHERE item_id = ? AND stage = 'understanding'
+                   AND state = 'running' AND claim IS NULL)",
+            )
+            .bind(row)
+            .fetch_one(&self.pool)
+            .await?;
+            if !running {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        Ok(())
+    }
+
+    async fn carry_out(&self, job: Job) -> Result<()> {
         let outcome = self.perform(&job).await;
+        let now = millis(OffsetDateTime::now_utc());
 
         let mut db = self.write().await?;
         let (state, error, next) = match &outcome {
@@ -311,8 +354,7 @@ impl Library {
         if still_wanted && let Ok(outcome) = outcome {
             self.record(&mut db, job.item_id, outcome).await?;
         }
-        db.commit().await?;
-        Ok(true)
+        Ok(db.commit().await?)
     }
 
     async fn perform(&self, job: &Job) -> std::result::Result<Outcome, Failure> {

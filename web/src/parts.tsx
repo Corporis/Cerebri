@@ -66,6 +66,7 @@ export const PLACES: Record<Place, string> = {
   caption: "Described by AI",
   url: "Address",
   file_name: "File name",
+  source: "Saved from",
   color: "Color",
 };
 
@@ -194,7 +195,7 @@ export function NoticeHost({ children }: { children: ReactNode }) {
   return (
     <Notices value={show}>
       {children}
-      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-9 z-50 grid place-items-center">
+      <div role="status" className="pointer-events-none fixed inset-x-0 bottom-22 z-50 grid place-items-center">
         {notice && (
           <div className="pointer-events-auto flex max-w-[80vw] items-center gap-3 rounded-lg border border-line bg-card px-3 py-2 shadow-lg">
             <span className={cx(notice.bad && "text-bad")}>{notice.text}</span>

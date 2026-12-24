@@ -10,7 +10,9 @@ use time::OffsetDateTime;
 use crate::items::load;
 use crate::jobs::Stage;
 use crate::understanding::{Answer, Model, Understanding};
-use crate::{Caller, Error, Item, Kind, Library, Result, Scope, millis, random_hex, rfc3339};
+use crate::{
+    Caller, Error, Intent, Item, Kind, Library, Result, Scope, millis, random_hex, rfc3339,
+};
 
 const CLAIM_MS: i64 = 15 * 60_000;
 /// After this many claims without a result the user has a look.
@@ -31,10 +33,21 @@ pub struct Settings {
     pub monthly_limit: Option<i64>,
     /// No new work for any agent or model.
     pub paused: bool,
-    /// Also captures that were saved by themselves, not only chosen ones.
-    pub every_capture: bool,
+    /// Images go to the model only if the user saved them on purpose, not every
+    /// one of the library.
+    pub only_chosen: bool,
     /// Agents that collect work may see images saved after this moment.
     pub images_since_ms: Option<i64>,
+}
+
+impl Settings {
+    /// Whether the connected model may get this image without being asked to.
+    pub(crate) fn may_send(&self, item: &Item) -> bool {
+        item.kind == Kind::Image
+            && !item.kept_out
+            && item.trashed_at.is_none()
+            && (item.intent == Intent::Explicit || !self.only_chosen)
+    }
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]

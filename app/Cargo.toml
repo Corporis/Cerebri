@@ -11,7 +11,10 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46b
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46bf910399794d78b2ae83c10e" }
 async-channel = "2.5"
 auto-launch = "0.6"
+block2 = "0.6"
 image.workspace = true
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder", "NSView", "NSWindow", "block2"] }
 serde_json.workspace = true
 tray-icon = "0.28"
 url = "2"

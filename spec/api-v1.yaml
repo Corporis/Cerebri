@@ -830,7 +830,7 @@ components:
 
     MatchedIn:
       type: string
-      enum: [title, note, tags, body, text_in_image, caption, url, file_name, color]
+      enum: [title, note, tags, body, text_in_image, caption, url, file_name, source, color]
     SearchPage:
       type: object
       required: [results, next_cursor]

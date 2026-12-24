@@ -342,7 +342,7 @@ export function PdfReader(props: Marking & { item: Item }) {
     if (page != null) document.querySelector(`[data-page="${page}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active, marks]);
   return (
-    <div className="min-w-0 flex-1 overflow-y-auto bg-field p-6">
+    <div className="min-w-0 flex-1 overflow-y-auto bg-field p-6 pb-24">
       {item.sheets.map((_, i) => (
         <PdfPage key={i} {...props} number={i} />
       ))}

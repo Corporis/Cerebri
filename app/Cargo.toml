@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 cerebri-server.workspace = true
-gpui = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46bf910399794d78b2ae83c10e", default-features = false }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "53049128656d3c46bf910399794d78b2ae83c10e" }
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "72729192efec27c9f1072f5fba3c272dc38ee2fa" }
 async-channel = "2.5"
 auto-launch = "0.6"
 block2 = "0.6"

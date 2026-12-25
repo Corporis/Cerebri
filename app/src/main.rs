@@ -210,14 +210,17 @@ fn run() -> Outcome<()> {
         if !std::env::args().any(|a| a == HIDDEN) {
             let _ = sender.try_send(Request::Open);
         }
-        let mut windows = Windows::default();
+        Windows::install(cx);
         cx.spawn(async move |cx| {
             while let Ok(request) = receiver.recv().await {
                 cx.update(|cx| match request {
-                    Request::Open | Request::Settings => {
-                        windows.show(matches!(request, Request::Settings), &app, sender.clone(), cx)
-                    }
-                    Request::Titlebar { settings, zoom } => windows.titlebar(settings, zoom, cx),
+                    Request::Open | Request::Settings => Windows::show(
+                        matches!(request, Request::Settings),
+                        app.clone(),
+                        sender.clone(),
+                        cx,
+                    ),
+                    Request::Titlebar { settings, zoom } => Windows::titlebar(settings, zoom, cx),
                     Request::ImportClipboard => {
                         let app = app.clone();
                         tasks.spawn(async move {

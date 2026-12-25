@@ -1,23 +1,38 @@
 //! GPUI owns the windows, traffic lights and window actions. Each Wry child
 //! extends behind the transparent title bar so there is just one toolbar.
 use super::{Command, Request, Sender, ServiceApp, complain, corporis_window};
-use gpui::{App, Context, Window, WindowHandle, div, prelude::*};
+use corporis_window::Slot;
+use gpui::{App, Context, Window, div, prelude::*};
 use url::Url;
 use wry::{
     WebView, WebViewBuilder,
     dpi::{LogicalPosition, LogicalSize},
 };
 
-#[derive(Default)]
 pub struct Windows {
-    library: Option<WindowHandle<Page>>,
-    settings: Option<WindowHandle<Page>>,
+    library: Slot<Page>,
+    settings: Slot<Page>,
 }
 
+impl gpui::Global for Windows {}
+
 impl Windows {
-    pub fn show(&mut self, settings: bool, app: &ServiceApp, sender: Sender, cx: &mut App) {
-        let slot = if settings { &mut self.settings } else { &mut self.library };
-        if corporis_window::activate(*slot, cx) {
+    pub fn install(cx: &mut App) {
+        cx.set_global(Self { library: Slot::Empty, settings: Slot::Empty });
+    }
+
+    fn slot(settings: bool, cx: &mut App) -> &mut Slot<Page> {
+        let windows = cx.global_mut::<Self>();
+        if settings { &mut windows.settings } else { &mut windows.library }
+    }
+
+    pub fn show(settings: bool, app: ServiceApp, sender: Sender, cx: &mut App) {
+        let slot = Self::slot(settings, cx);
+        if matches!(slot, Slot::Opening(_)) {
+            return;
+        }
+        let window = slot.window();
+        if corporis_window::activate(window, cx) {
             return;
         }
         let options = corporis_window::SettingsWindow {
@@ -27,8 +42,8 @@ impl Windows {
             opaque: false,
             traffic_lights: Some((14., 18.)),
         };
-        match options.open(cx, |window, _| {
-            let web = match build(window, settings, app, sender) {
+        let page = move |window: &mut Window, _: &mut Context<Page>| {
+            let web = match build(window, settings, &app, sender) {
                 Ok(view) => Some(view),
                 Err(err) => {
                     eprintln!("cerebri: {err}");
@@ -36,14 +51,18 @@ impl Windows {
                 }
             };
             Page { web }
-        }) {
-            Ok(handle) => *slot = Some(handle),
-            Err(err) => complain(&err.to_string()),
-        }
+        };
+        let opening = options.open(cx, page, move |opened, cx| {
+            *Self::slot(settings, cx) = opened.map(Slot::Open).unwrap_or_else(|err| {
+                complain(&err.to_string());
+                Slot::Empty
+            });
+        });
+        *Self::slot(settings, cx) = Slot::Opening(opening);
     }
 
-    pub fn titlebar(&self, settings: bool, zoom: bool, cx: &mut App) {
-        if let Some(handle) = if settings { self.settings } else { self.library } {
+    pub fn titlebar(settings: bool, zoom: bool, cx: &mut App) {
+        if let Some(handle) = Self::slot(settings, cx).window() {
             let _ = handle.update(cx, |_, window, _| {
                 if zoom { window.zoom_window() } else { window.start_window_move() }
             });
